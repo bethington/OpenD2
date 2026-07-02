@@ -23,13 +23,18 @@ struct D2TownNPCDef
 	int nTileX;
 	int nTileY;
 	const char *szName;
+	bool bHostile;       // S10: hostile monsters run chase AI; NPCs stay static
 };
 
 static const D2TownNPCDef g_townNPCs[] = {
-	{1, "WA", 34, 22, "Warriv"},
-	{2, "AK", 30, 14, "Akara"},
-	{3, "GH", 22, 24, "Gheed"},
-	{4, "DC", 24, 17, "Cain"},
+	{1, "WA", 34, 22, "Warriv", false},
+	{2, "AK", 30, 14, "Akara", false},
+	{3, "GH", 22, 24, "Gheed", false},
+	{4, "DC", 24, 17, "Cain", false},
+	// S10 test hostile: a Fallen spawned near the player spawn (~28,20) so it
+	// immediately acquires and chases. (Real hostiles arrive with dungeon
+	// generation; this is the AI test vehicle. Town has no real monsters.)
+	{10, "FA", 24, 18, "Fallen", true},
 };
 static const int g_numTownNPCs = (int)(sizeof(g_townNPCs) / sizeof(g_townNPCs[0]));
 
@@ -53,4 +58,15 @@ static inline const char *D2_GetTownNPCName(WORD wClassId)
 			return g_townNPCs[i].szName;
 	}
 	return nullptr;
+}
+
+// True if the class id is a hostile monster (runs chase AI). S10.
+static inline bool D2_IsMonsterHostile(WORD wClassId)
+{
+	for (int i = 0; i < g_numTownNPCs; i++)
+	{
+		if (g_townNPCs[i].wClassId == wClassId)
+			return g_townNPCs[i].bHostile;
+	}
+	return false;
 }
