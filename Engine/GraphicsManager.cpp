@@ -891,7 +891,10 @@ inline const BYTE ITokenReference::GetNumberOfFrames(int mode, int weaponClass)
 		LoadCOF(mode, weaponClass);
 	}
 
-	return COF::GetFileData(cofFiles[mode][weaponClass])->header.nFrames;
+	// Many monster/NPC tokens ship without COFs (frame counts come from the
+	// DCC). Guard against a missing COF rather than dereferencing null.
+	COFFile* cof = COF::GetFileData(cofFiles[mode][weaponClass]);
+	return cof ? cof->header.nFrames : 1;
 }
 
 inline const BYTE ITokenReference::GetNumberOfDirections(int mode, int weaponClass)
@@ -902,7 +905,10 @@ inline const BYTE ITokenReference::GetNumberOfDirections(int mode, int weaponCla
 		LoadCOF(mode, weaponClass);
 	}
 
-	return COF::GetFileData(cofFiles[mode][weaponClass])->header.nDirs;
+	// COF-less tokens (many monsters/NPCs) fall back to a sane default so
+	// facing/direction math doesn't crash; DCC decode uses direction 0 anyway.
+	COFFile* cof = COF::GetFileData(cofFiles[mode][weaponClass]);
+	return cof ? cof->header.nDirs : 8;
 }
 
 IGraphicsReference* GetTokenGraphic(unsigned int component, unsigned int hitclass,

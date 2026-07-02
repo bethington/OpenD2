@@ -678,8 +678,59 @@ void D2ClientWorld::DrawUnits()
         D2UnitStrc *pMon = monsters[m];
         EnsureUnitRender(pMon);
 
+        // Find this monster's render info (holds interpolation state).
+        UnitRenderInfo *ri = nullptr;
+        for (auto &info : m_unitRenders)
+        {
+            if (info.dwUnitId == pMon->dwUnitId && info.nUnitType == UNIT_MONSTER)
+            {
+                ri = &info;
+                break;
+            }
+        }
+
+        // S09: smooth interpolation. While walking, dead-reckon toward the
+        // server's target (from NPCMOVECOORD); otherwise sit at the
+        // authoritative position (set on NPCSTOP).
+        bool moving = (pMon->dwMode == MONMODE_WL || pMon->dwMode == MONMODE_RN);
+        float tgtX = moving ? (float)pMon->wTargetX : (float)pMon->wX;
+        float tgtY = moving ? (float)pMon->wTargetY : (float)pMon->wY;
+
+        float tileX = (float)pMon->wX, tileY = (float)pMon->wY;
+        if (ri != nullptr)
+        {
+            if (!ri->bDrawInit)
+            {
+                ri->fDrawTileX = (float)pMon->wX;
+                ri->fDrawTileY = (float)pMon->wY;
+                ri->bDrawInit = true;
+            }
+            float prevX = ri->fDrawTileX, prevY = ri->fDrawTileY;
+            ri->fDrawTileX += (tgtX - ri->fDrawTileX) * 0.12f;
+            ri->fDrawTileY += (tgtY - ri->fDrawTileY) * 0.12f;
+            if (fabsf(tgtX - ri->fDrawTileX) < 0.03f) ri->fDrawTileX = tgtX;
+            if (fabsf(tgtY - ri->fDrawTileY) < 0.03f) ri->fDrawTileY = tgtY;
+            tileX = ri->fDrawTileX;
+            tileY = ri->fDrawTileY;
+
+            // Face the movement direction (screen-space delta). Monster/NPC
+            // tokens often lack a COF, and the DCC decoder only yields
+            // direction 0 today (S03), so facing is stored but uses a fixed
+            // 8-direction remap rather than querying the COF direction count
+            // (which is the crashy path for COF-less monster tokens).
+            if (ri->renderObj != nullptr)
+            {
+                float ddx = ri->fDrawTileX - prevX;
+                float ddy = ri->fDrawTileY - prevY;
+                float sdx = (ddx - ddy) * (float)HALF_W;
+                float sdy = (ddx + ddy) * (float)HALF_H;
+                if (sdx * sdx + sdy * sdy > 0.25f)
+                    ri->renderObj->SetAnimationDirection(MapScreenDirToDcc(sdx, sdy, 8));
+            }
+        }
+
         float msx, msy;
-        TileToScreenF((float)pMon->wX, (float)pMon->wY, msx, msy);
+        TileToScreenF(tileX, tileY, msx, msy);
         float mDrawX = msx + HALF_W;
         float mDrawY = msy + HALF_H;
 
@@ -700,16 +751,11 @@ void D2ClientWorld::DrawUnits()
         }
 
         bool monDrawn = false;
-        for (auto &info : m_unitRenders)
+        if (ri != nullptr && ri->renderObj != nullptr)
         {
-            if (info.dwUnitId == pMon->dwUnitId && info.nUnitType == UNIT_MONSTER &&
-                info.renderObj != nullptr)
-            {
-                info.renderObj->SetDrawCoords((int)mDrawX, (int)mDrawY, 0, 0);
-                info.renderObj->Draw();
-                monDrawn = (info.renderObj->GetAnimFrameCount() > 0);
-                break;
-            }
+            ri->renderObj->SetDrawCoords((int)mDrawX, (int)mDrawY, 0, 0);
+            ri->renderObj->Draw();
+            monDrawn = (ri->renderObj->GetAnimFrameCount() > 0);
         }
 
         // Fallback marker (blue) when the NPC token failed to render.

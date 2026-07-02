@@ -23,8 +23,18 @@ D2ServerGame::D2ServerGame()
 	  m_nCurrentLevel(0),
 	  m_playerPathLen(0),
 	  m_playerPathIndex(0),
-	  m_numNPCs(0)
+	  m_numNPCs(0),
+	  m_rngState(0x1234abcd)
 {
+}
+
+/*
+ *	Simple server RNG (LCG) for idle wander selection (S09).
+ */
+DWORD D2ServerGame::ServerRand()
+{
+	m_rngState = m_rngState * 1103515245u + 12345u;
+	return (m_rngState >> 16) & 0x7FFF;
 }
 
 D2ServerGame::~D2ServerGame()
@@ -197,7 +207,28 @@ void D2ServerGame::MonsterThink(DWORD dwUnitId)
 	if (pMon == nullptr)
 		return; // unit gone — let the event lapse
 
-	// (S10) target search + action rolls go here.
+	// (S10) real AI (target search + probabilistic actions) replaces this.
+	// For now, town NPCs gently idle-wander to demonstrate server-authoritative
+	// movement: when standing still, occasionally pick a nearby walkable tile
+	// and walk there. ~15% chance per think keeps them mostly stationary.
+	if (pMon->dwMode == MONMODE_NU && (ServerRand() % 100) < 15)
+	{
+		// Pick a target within a small radius, straight-line reachable so the
+		// server step and the client dead-reckon stay in sync.
+		int baseX = (int)pMon->wX, baseY = (int)pMon->wY;
+		for (int tries = 0; tries < 6; tries++)
+		{
+			int dx = (int)(ServerRand() % 7) - 3; // [-3,3]
+			int dy = (int)(ServerRand() % 7) - 3;
+			int tx = baseX + dx, ty = baseY + dy;
+			if ((dx != 0 || dy != 0) && m_collision.IsBuilt() &&
+				m_collision.IsWalkable(tx, ty))
+			{
+				StartMonsterMove(pMon, (WORD)tx, (WORD)ty);
+				break;
+			}
+		}
+	}
 
 	m_events.Schedule(m_dwFrameCount + 10, D2SEVT_MONSTER_THINK, dwUnitId, 0);
 }
@@ -577,9 +608,85 @@ void D2ServerGame::SendNPCAssignments()
 }
 
 /*
- *	Update all monster units. (Expanded in S10 for AI)
+ *	Start a monster walking to a target tile (S09). Sets the authoritative
+ *	target/mode and tells the client via NPCMOVECOORD so it can dead-reckon.
+ */
+void D2ServerGame::StartMonsterMove(D2UnitStrc *pMon, WORD wTargetX, WORD wTargetY)
+{
+	pMon->wTargetX = wTargetX;
+	pMon->wTargetY = wTargetY;
+	pMon->dwMode = MONMODE_WL;
+
+	// NPCMOVECOORD (0x67): DWORD unitId, BYTE moveType, WORD x, WORD y.
+	D2Packet pkt;
+	memset(&pkt, 0, sizeof(pkt));
+	pkt.nPacketType = D2SPACKET_NPCMOVECOORD;
+	BYTE *d = (BYTE *)&pkt;
+	*(DWORD *)(d + 1) = pMon->dwUnitId;
+	*(d + 5) = 0x01; // walk
+	*(WORD *)(d + 6) = wTargetX;
+	*(WORD *)(d + 8) = wTargetY;
+	SendToClient(&pkt);
+}
+
+/*
+ *	Stop a monster at its current tile (S09). Sends NPCSTOP so the client snaps
+ *	to the authoritative position and returns to the neutral animation.
+ */
+void D2ServerGame::StopMonster(D2UnitStrc *pMon)
+{
+	pMon->wTargetX = pMon->wX;
+	pMon->wTargetY = pMon->wY;
+	pMon->dwMode = MONMODE_NU;
+
+	// NPCSTOP (0x6D): DWORD unitId, WORD x, WORD y, BYTE life.
+	D2Packet pkt;
+	memset(&pkt, 0, sizeof(pkt));
+	pkt.nPacketType = D2SPACKET_NPCSTOP;
+	BYTE *d = (BYTE *)&pkt;
+	*(DWORD *)(d + 1) = pMon->dwUnitId;
+	*(WORD *)(d + 5) = pMon->wX;
+	*(WORD *)(d + 7) = pMon->wY;
+	*(d + 9) = (BYTE)(pMon->dwHP >> 8);
+	SendToClient(&pkt);
+}
+
+/*
+ *	Update all monster units (S09). Steps any walking monster one tile toward
+ *	its target (collision-checked). AI decisions live in MonsterThink (S10).
  */
 void D2ServerGame::UpdateMonsters()
 {
-	// S10: iterate monsters and run AI behavior
+	D2UnitStrc *monsters[MAX_NPCS];
+	int n = m_units.GetUnitsOfType(UNIT_MONSTER, monsters, MAX_NPCS);
+
+	for (int i = 0; i < n; i++)
+	{
+		D2UnitStrc *pMon = monsters[i];
+		if (pMon->dwMode != MONMODE_WL && pMon->dwMode != MONMODE_RN)
+			continue;
+
+		if (pMon->wX == pMon->wTargetX && pMon->wY == pMon->wTargetY)
+		{
+			StopMonster(pMon);
+			continue;
+		}
+
+		int dx = (int)pMon->wTargetX - (int)pMon->wX;
+		int dy = (int)pMon->wTargetY - (int)pMon->wY;
+		if (dx > 1) dx = 1; else if (dx < -1) dx = -1;
+		if (dy > 1) dy = 1; else if (dy < -1) dy = -1;
+
+		int nx = (int)pMon->wX + dx, ny = (int)pMon->wY + dy;
+		if (!m_collision.IsBuilt() || m_collision.IsWalkable(nx, ny))
+		{
+			pMon->wX = (WORD)nx;
+			pMon->wY = (WORD)ny;
+		}
+		else
+		{
+			// Blocked — give up on this wander.
+			StopMonster(pMon);
+		}
+	}
 }
