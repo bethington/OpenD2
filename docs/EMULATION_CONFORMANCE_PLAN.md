@@ -149,10 +149,18 @@ source or a shared static lib so it tests the shipping code, not a copy.
 
 ## 9. Retrofit path from the current state (S00–S11 done)
 
-1. **Land Layer 0 now** — port the exact `SEED_*` RNG (replacing the stand-in
-   LCG in `D2ServerGame::ServerRand`) and stand up `Tools/d2conform` on it. The
-   RNG is the ideal first vector: pure, foundational, trivially verifiable. This
-   makes the method concrete rather than theoretical.
+1. **Land Layer 0** — ✅ DONE. Ported the exact `SEED_*` RNG into
+   `Shared/D2Seed.hpp` (faithful `newSeed = low32*0x6AC690C5 + high32`, power-of-
+   two mask vs modulo, signed inclusive-range with overflow guard) and stood up
+   `Tools/d2conform`, which replays 20 golden vectors minted from the PD2-S12
+   binary via Ghidra `emulate_function` (result via EAX; new-seed high dword via
+   EDX on the pow2 path) and asserts a bit-exact match — **20/20 pass**. A
+   negative test (restoring the old formula) fails 17/20, confirming the gate has
+   teeth. This also **fixed a real faithfulness bug**: the previous
+   `D2Lib::srand` computed `(hi+MAGIC)*lo` (a spurious `hi*lo` term) and
+   `D2Lib::srrand` used an exclusive `max-min` range. Follow-up: rewire
+   `D2ServerGame::ServerRand` (and per-unit seeds) onto these faithful functions
+   — that is the first slice with in-game-observable RNG behavior.
 2. **Retrofit the formula slices** — give S11 combat golden vectors once the stat
    system (Layer 2) exists; port exact character AR/defense then.
 3. **Gate the big deterministic slices from day one** — S14 treasure drops
