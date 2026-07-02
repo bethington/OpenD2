@@ -1,0 +1,187 @@
+# OpenD2 — Emulation-Based Conformance Plan
+
+A methodology plan for building OpenD2 as a *provably faithful* Diablo 2
+reimplementation (PD2-S12 / 1.13c base) by validating each port against the
+original binaries as an executable oracle.
+
+This is the companion to [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md): that
+file lists *what* to build slice by slice; this one defines *how* to prove each
+slice matches the original.
+
+---
+
+## 1. Thesis
+
+The PD2-S12 binaries (`D2Common.dll`, `D2Game.dll`, `D2Client.dll`) are a
+complete, correct reference implementation, and they are ~100% documented in the
+Ghidra `diablo2` project (named functions + algorithm plate comments; see
+`reference_ghidra_documentation_coverage` memory). **Emulation-based
+conformance** treats each original function as an executable oracle: run it with
+chosen inputs, capture `(inputs → outputs)`, and assert the OpenD2 port produces
+the identical result. This turns every port from "faithful-looking" into
+"provably identical," and makes implementation test-driven instead of guesswork.
+
+We already have empirical proof this matters: S03–S11 shipped on approximations
+(a stand-in RNG, placeholder combat damage/AR/DEF, no data tables). Some are
+correct (the canonical to-hit formula); others are guesses. Conformance replaces
+the guesses with verified ports.
+
+## 2. Why Diablo 2 fits this method
+
+- **Determinism.** The whole engine runs off a per-unit 64-bit LCG:
+  `newSeed = low32(seed) * 0x6AC690C5 + high32(seed)` (from
+  `SEED_GetRandomNumberAlt` @ D2Common `0x6fd51100`). Same seed + same inputs →
+  same outputs, always. That is exactly the property a conformance harness needs.
+- **Formula- and table-heavy.** Hit chance, damage, defense, drops, and DRLG are
+  math and data-table lookups where a subtle divergence compounds invisibly. A
+  map that is one tile off is a wrong map; a drop rate that is 1% off is a
+  different game.
+- **Seed-sensitivity is the whole point.** Item drops and dungeon layouts *must*
+  match bit-for-bit or the experience diverges. These are simultaneously the
+  highest-risk to approximate and the highest-value to prove.
+
+## 3. Three oracle modes
+
+1. **Static emulation** — Ghidra MCP `emulate_function`. Run a self-contained
+   function with controlled register/memory inputs. Best for leaf functions:
+   RNG, hit chance, damage, treasure-class rolls.
+2. **Live tracing** — Ghidra MCP `debugger_*` (attach to the real `Game.exe` in
+   `C:\Diablo2`, set breakpoints, `debugger_trace_function`). Captures real
+   inputs/outputs for functions too entangled to emulate in isolation (deep
+   struct pointers, global state). Best for validating whole flows.
+3. **Golden vectors** — freeze captured `(input, output)` tuples from either mode
+   into repo-checked fixtures. Unit tests replay them, so the suite runs **with
+   no Ghidra attached**. Ghidra mints/expands vectors; it is not a test-time
+   dependency.
+
+## 4. Layered architecture (build bottom-up, gate each layer on conformance)
+
+A layer is not "done" until it matches the oracle, because everything above
+inherits its errors.
+
+| Layer | Subsystem | Conformance approach | Key Ghidra refs |
+|---|---|---|---|
+| **0** | RNG / determinism | Emulate across 1000s of (seed, max) pairs; assert bit-identical incl. power-of-two fast path | `SEED_GetRandomNumberAlt` 0x6fd51100, `SEED_GetRandomNumber` 0x6fd510b0, `SEED_GetRandomInRange` 0x6fd51180 (D2Common) |
+| **1** | Data tables | Trace loaded table pointers; diff parsed struct fields | monstats/itemstatcost/TreasureClassEx/levels loaders |
+| **2** | StatList (base + mod chains) | Known stat lists → compare totals | `STATS_CalculateTotalDefenseRating` 0x6fd82890, `STAT_*` family |
+| **3** | Core formulas | Emulate + golden vectors | to-hit, `COMBAT_ProcessDamage` 0x6fcfe0c0, `RollBlockChance` 0x6fcfb790, `CalculateRandomChanceResult` 0x6fcfb030 (D2Game) |
+| **4** | DRLG generation | Seed → tile grid must match cell-for-cell | `DRLG_GenerateLevelByType` 0x6fd7e360, `DRLG_GenerateMazeLevelComplete` 0x6fd61bf0, per-act layouts (D2Common) |
+| **5** | Simulation (AI/move/skill/quest) | Seed a scenario, step port + traced reference, diff unit state over N frames | `MONSTER_UpdateAI` 0x6fc39662, `PATH_*`, `QUEST_*` |
+| **6** | Presentation (render/HUD/audio/menus) | Visual/behavioral verification — NOT diff | n/a |
+
+Layer 0 is the linchpin: once the RNG matches, every seed-driven system above can
+be reproduced against the original.
+
+## 5. The per-slice loop
+
+For each function/subsystem:
+
+1. Decompile + read the plate comment — that is the spec.
+2. Mint golden vectors via `emulate_function` or a live trace.
+3. Implement the port.
+4. Assert `port(in) == oracle(out)` across the vectors; fix until identical.
+5. Integrate and verify in-game (drive the actual flow).
+6. Commit on a per-slice branch, merge `--no-ff` (see
+   `git-slice-workflow` memory).
+
+This is the existing loop with a **conformance gate inserted between steps 3
+and 5**.
+
+## 6. The harness (concrete)
+
+A standalone test target, `Tools/d2conform`:
+
+- Loads JSON fixture files: `{ "fn": "SEED_GetRandomNumberAlt", "in": {...},
+  "out": {...} }`.
+- Runs the corresponding OpenD2 port and asserts equality (including in-place
+  seed-state mutation and any captured side effects).
+- Optional "regen" mode: calls Ghidra MCP `emulate_function` to refresh/expand
+  vectors when the port's function set changes.
+
+Fixtures are committed so CI runs offline. Directory sketch:
+
+```
+Tools/d2conform/
+  d2conform.cpp            # runner: load fixtures, call ports, assert
+  vectors/
+    seed_rng.json          # Layer 0 golden vectors
+    tohit.json             # Layer 3
+    treasureclass.json     # Layer 4-ish
+    drlg_bloodmoor.json    # Layer 4 (seed -> map hash)
+  ports/                   # thin wrappers exposing OpenD2 functions for testing
+```
+
+Where a port lives inside a DLL (D2Common/D2Game), the harness links the same
+source or a shared static lib so it tests the shipping code, not a copy.
+
+## 7. Boundaries — where conformance applies (and where it must not)
+
+- **Great fit:** RNG, all combat/skill formulas, data parsing, stat calc, DRLG,
+  treasure classes. Pure or seed-deterministic; cheap to diff; catastrophic to
+  get subtly wrong.
+- **Partial fit:** AI and full combat resolution — deterministic given a seed but
+  entangled with world state, so conform *whole traced scenarios*, not isolated
+  calls.
+- **Poor fit (verify visually instead):** rendering, audio, input, netcode
+  framing, UI layout, and the Allegro 5 engine itself. These are feel and
+  presentation; drive the app and look. Emulation adds nothing.
+- **Deliberately non-conformant:** things we intentionally change — bug fixes,
+  mod-friendliness, cross-platform behavior, no Battle.net, no BINK. Conformance
+  is a tool for the parts meant to match, not a straitjacket.
+
+## 8. Risks and how to handle them
+
+- **Emulation setup cost** for functions with deep pointer chains / global state
+  → lean on live tracing (debugger) for entangled functions; reserve
+  `emulate_function` for leaf/pure functions.
+- **Coverage, not overfitting** — one matching seed is not all seeds. Fuzz the
+  input space broadly, especially edge cases the decompilation already flags
+  (0, power-of-two, signed-overflow guards).
+- **Side effects** — functions that write global/unit state must have those
+  writes captured and compared, not just the return value.
+- **PD2-S12 is modded** — the oracle reflects Project Diablo 2 balance (the
+  stated target), not vanilla. State this on every vector set so they are not
+  mistaken for vanilla truth.
+- **Build-time only** — we never emulate at runtime. Conformance produces the
+  vectors; the game ships the verified port.
+- **Legal/scope** — the original binaries are used as a local oracle and are not
+  redistributed; OpenD2 ships only its own code + the user's own game data.
+
+## 9. Retrofit path from the current state (S00–S11 done)
+
+1. **Land Layer 0 now** — port the exact `SEED_*` RNG (replacing the stand-in
+   LCG in `D2ServerGame::ServerRand`) and stand up `Tools/d2conform` on it. The
+   RNG is the ideal first vector: pure, foundational, trivially verifiable. This
+   makes the method concrete rather than theoretical.
+2. **Retrofit the formula slices** — give S11 combat golden vectors once the stat
+   system (Layer 2) exists; port exact character AR/defense then.
+3. **Gate the big deterministic slices from day one** — S14 treasure drops
+   (`TREASURE_PickItemsFromTC` @ D2Game `0x6fcea760`, `ITEMS_GenerateItemDrop`
+   0x6fc31a70) and S17–S19 DRLG. For these, "close" is worthless; build them
+   conformance-first.
+
+## 10. Milestone that proves it works
+
+Given a specific save + seed, the port:
+- generates the **same Blood Moor map** the original does (cell-for-cell),
+- rolls the **same drop** off the same Fallen,
+- computes the **same hit chance** for the same attacker/defender.
+
+A "diff-clean" vertical slice from RNG up through content is the proof the
+method is real.
+
+## 11. Tooling reference
+
+- Ghidra MCP: `connect_instance("diablo2")`; `emulate_function`,
+  `debugger_attach`/`debugger_trace_function`/`debugger_set_breakpoint`,
+  `decompile_function`, `get_plate_comment`, `get_function_pcode`.
+- Live oracle: the real `Game.exe` in `C:\Diablo2`.
+- Programs loaded: D2Common (2569 fns, 100% doc), D2Game (99.8%), D2Client
+  (99.5%).
+
+## 12. The pragmatic summary
+
+Conformance where it is cheap and the cost of being wrong is high — **RNG →
+formulas → DRLG → drops**. Visual and behavioral verification everywhere else.
+Not conformance-everywhere dogma; a scalpel aimed at the seed-deterministic core
+that makes Diablo 2 *Diablo 2*.
