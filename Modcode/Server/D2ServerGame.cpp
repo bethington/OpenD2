@@ -29,11 +29,14 @@ D2ServerGame::D2ServerGame()
 }
 
 /*
- *	Simple server RNG (LCG) for idle wander selection (S09).
+ *	Server RNG for AI rolls (S09/S10). Uses D2's monster-AI LCG multiplier
+ *	(0x6AC690C5, from MONSTER_UpdateAI) for authenticity. D2 keys this per-unit
+ *	off UnitAny.dwSeed2; a shared game-scoped stream is enough for now (per-unit
+ *	seeding is a faithfulness follow-up).
  */
 DWORD D2ServerGame::ServerRand()
 {
-	m_rngState = m_rngState * 1103515245u + 12345u;
+	m_rngState = m_rngState * 0x6AC690C5u + 12345u;
 	return (m_rngState >> 16) & 0x7FFF;
 }
 
@@ -207,25 +210,60 @@ void D2ServerGame::MonsterThink(DWORD dwUnitId)
 	if (pMon == nullptr)
 		return; // unit gone — let the event lapse
 
-	// (S10) real AI (target search + probabilistic actions) replaces this.
-	// For now, town NPCs gently idle-wander to demonstrate server-authoritative
-	// movement: when standing still, occasionally pick a nearby walkable tile
-	// and walk there. ~15% chance per think keeps them mostly stationary.
-	if (pMon->dwMode == MONMODE_NU && (ServerRand() % 100) < 15)
+	// Ported from D2Game MONSTER_UpdateAI (0x6fc39662): acquire a target, and
+	// if found engage (80% roll, < 0x50) by walking toward it (per
+	// MONSTER_ProcessUnitTargetDistance mode-2 walk); with no target, 20% roll
+	// (< 0x14) to wander. Town NPCs are non-hostile and stay static. Attack
+	// (the 30% attack-transition when adjacent) is S11 combat.
+	if (D2_IsMonsterHostile((WORD)pMon->dwClassId))
 	{
-		// Pick a target within a small radius, straight-line reachable so the
-		// server step and the client dead-reckon stay in sync.
-		int baseX = (int)pMon->wX, baseY = (int)pMon->wY;
-		for (int tries = 0; tries < 6; tries++)
+		static const int AGGRO_RANGE = 18;
+		D2UnitStrc *pPlayer = m_units.FindUnit(UNIT_PLAYER, m_dwLocalPlayerId);
+		if (pPlayer != nullptr)
 		{
-			int dx = (int)(ServerRand() % 7) - 3; // [-3,3]
-			int dy = (int)(ServerRand() % 7) - 3;
-			int tx = baseX + dx, ty = baseY + dy;
-			if ((dx != 0 || dy != 0) && m_collision.IsBuilt() &&
-				m_collision.IsWalkable(tx, ty))
+			int dx = (int)pPlayer->wX - (int)pMon->wX;
+			int dy = (int)pPlayer->wY - (int)pMon->wY;
+			int adx = dx < 0 ? -dx : dx;
+			int ady = dy < 0 ? -dy : dy;
+			int dist = adx > ady ? adx : ady; // chebyshev distance
+
+			if (dist <= 1)
 			{
-				StartMonsterMove(pMon, (WORD)tx, (WORD)ty);
-				break;
+				// Adjacent to the target: stop and hold. (S11: 30% attack roll.)
+				if (pMon->dwMode == MONMODE_WL || pMon->dwMode == MONMODE_RN)
+					StopMonster(pMon);
+			}
+			else if (dist <= AGGRO_RANGE)
+			{
+				// Target in range: 80% chance to (re)pursue toward the player.
+				if ((int)(ServerRand() % 100) < 80)
+				{
+					// Aim for the tile beside the player on the monster's side,
+					// so the chaser ends up adjacent rather than overlapping.
+					int sx = dx < 0 ? 1 : (dx > 0 ? -1 : 0);
+					int sy = dy < 0 ? 1 : (dy > 0 ? -1 : 0);
+					int tx = (int)pPlayer->wX + sx;
+					int ty = (int)pPlayer->wY + sy;
+					if (!m_collision.IsBuilt() || m_collision.IsWalkable(tx, ty))
+						StartMonsterMove(pMon, (WORD)tx, (WORD)ty);
+				}
+			}
+			else if (pMon->dwMode == MONMODE_NU && (int)(ServerRand() % 100) < 20)
+			{
+				// No target in range: idle-wander to a nearby walkable tile.
+				int baseX = (int)pMon->wX, baseY = (int)pMon->wY;
+				for (int tries = 0; tries < 6; tries++)
+				{
+					int wx = (int)(ServerRand() % 7) - 3;
+					int wy = (int)(ServerRand() % 7) - 3;
+					int tx = baseX + wx, ty = baseY + wy;
+					if ((wx != 0 || wy != 0) && m_collision.IsBuilt() &&
+						m_collision.IsWalkable(tx, ty))
+					{
+						StartMonsterMove(pMon, (WORD)tx, (WORD)ty);
+						break;
+					}
+				}
 			}
 		}
 	}
@@ -574,7 +612,11 @@ void D2ServerGame::SpawnTownNPCs()
 
 		D2UnitStrc *pNPC = CreateMonster(sgdwNextUnitId++, def.wClassId, x, y);
 		if (pNPC != nullptr)
+		{
+			m_monPathLen[m_numNPCs] = 0;
+			m_monPathIdx[m_numNPCs] = 0;
 			m_npcIds[m_numNPCs++] = pNPC->dwUnitId;
+		}
 	}
 }
 
@@ -608,33 +650,54 @@ void D2ServerGame::SendNPCAssignments()
 }
 
 /*
- *	Start a monster walking to a target tile (S09). Sets the authoritative
- *	target/mode and tells the client via NPCMOVECOORD so it can dead-reckon.
+ *	Find the m_npcIds slot for a monster (indexes per-monster path storage).
  */
-void D2ServerGame::StartMonsterMove(D2UnitStrc *pMon, WORD wTargetX, WORD wTargetY)
+int D2ServerGame::GetNPCSlot(DWORD dwUnitId)
 {
-	pMon->wTargetX = wTargetX;
-	pMon->wTargetY = wTargetY;
-	pMon->dwMode = MONMODE_WL;
-
-	// NPCMOVECOORD (0x67): DWORD unitId, BYTE moveType, WORD x, WORD y.
-	D2Packet pkt;
-	memset(&pkt, 0, sizeof(pkt));
-	pkt.nPacketType = D2SPACKET_NPCMOVECOORD;
-	BYTE *d = (BYTE *)&pkt;
-	*(DWORD *)(d + 1) = pMon->dwUnitId;
-	*(d + 5) = 0x01; // walk
-	*(WORD *)(d + 6) = wTargetX;
-	*(WORD *)(d + 8) = wTargetY;
-	SendToClient(&pkt);
+	for (int i = 0; i < m_numNPCs; i++)
+		if (m_npcIds[i] == dwUnitId)
+			return i;
+	return -1;
 }
 
 /*
- *	Stop a monster at its current tile (S09). Sends NPCSTOP so the client snaps
- *	to the authoritative position and returns to the neutral animation.
+ *	Begin a monster walking to a target tile (S09/S10). Computes an A* path so
+ *	the monster routes around town obstacles; UpdateMonsters walks the nodes and
+ *	streams NPCMOVECOORD to the client. Re-called each think while chasing.
+ */
+void D2ServerGame::StartMonsterMove(D2UnitStrc *pMon, WORD wTargetX, WORD wTargetY)
+{
+	int slot = GetNPCSlot(pMon->dwUnitId);
+	if (slot < 0)
+		return;
+
+	int len = 0;
+	if (m_collision.IsBuilt())
+		len = m_collision.FindPath((int)pMon->wX, (int)pMon->wY,
+								   (int)wTargetX, (int)wTargetY,
+								   m_monPath[slot], MAX_MON_PATH);
+	m_monPathLen[slot] = (BYTE)len;
+	m_monPathIdx[slot] = 0;
+
+	pMon->wTargetX = wTargetX;
+	pMon->wTargetY = wTargetY;
+	if (len > 0)
+		pMon->dwMode = MONMODE_WL;
+}
+
+/*
+ *	Stop a monster at its current tile. Clears its path and sends NPCSTOP so the
+ *	client snaps to the authoritative position and returns to idle.
  */
 void D2ServerGame::StopMonster(D2UnitStrc *pMon)
 {
+	int slot = GetNPCSlot(pMon->dwUnitId);
+	if (slot >= 0)
+	{
+		m_monPathLen[slot] = 0;
+		m_monPathIdx[slot] = 0;
+	}
+
 	pMon->wTargetX = pMon->wX;
 	pMon->wTargetY = pMon->wY;
 	pMon->dwMode = MONMODE_NU;
@@ -652,8 +715,11 @@ void D2ServerGame::StopMonster(D2UnitStrc *pMon)
 }
 
 /*
- *	Update all monster units (S09). Steps any walking monster one tile toward
- *	its target (collision-checked). AI decisions live in MonsterThink (S10).
+ *	Update all monster units (S09/S10). Walks each moving monster one node along
+ *	its A* path per tick and streams the new tile to the client via NPCMOVECOORD
+ *	(the client dead-reckons to each adjacent node, so curved paths stay in sync).
+ *	Note: one packet per moving monster per tick — fine for a few monsters;
+ *	batch/whole-path sends are the optimization when monster counts grow.
  */
 void D2ServerGame::UpdateMonsters()
 {
@@ -666,27 +732,29 @@ void D2ServerGame::UpdateMonsters()
 		if (pMon->dwMode != MONMODE_WL && pMon->dwMode != MONMODE_RN)
 			continue;
 
-		if (pMon->wX == pMon->wTargetX && pMon->wY == pMon->wTargetY)
+		int slot = GetNPCSlot(pMon->dwUnitId);
+		if (slot < 0 || m_monPathIdx[slot] >= m_monPathLen[slot])
 		{
 			StopMonster(pMon);
 			continue;
 		}
 
-		int dx = (int)pMon->wTargetX - (int)pMon->wX;
-		int dy = (int)pMon->wTargetY - (int)pMon->wY;
-		if (dx > 1) dx = 1; else if (dx < -1) dx = -1;
-		if (dy > 1) dy = 1; else if (dy < -1) dy = -1;
+		D2PathStep step = m_monPath[slot][m_monPathIdx[slot]++];
+		pMon->wX = (WORD)step.x;
+		pMon->wY = (WORD)step.y;
 
-		int nx = (int)pMon->wX + dx, ny = (int)pMon->wY + dy;
-		if (!m_collision.IsBuilt() || m_collision.IsWalkable(nx, ny))
-		{
-			pMon->wX = (WORD)nx;
-			pMon->wY = (WORD)ny;
-		}
-		else
-		{
-			// Blocked — give up on this wander.
+		// Stream the new tile so the client renders the move.
+		D2Packet pkt;
+		memset(&pkt, 0, sizeof(pkt));
+		pkt.nPacketType = D2SPACKET_NPCMOVECOORD;
+		BYTE *d = (BYTE *)&pkt;
+		*(DWORD *)(d + 1) = pMon->dwUnitId;
+		*(d + 5) = 0x01; // walk
+		*(WORD *)(d + 6) = pMon->wX;
+		*(WORD *)(d + 8) = pMon->wY;
+		SendToClient(&pkt);
+
+		if (m_monPathIdx[slot] >= m_monPathLen[slot])
 			StopMonster(pMon);
-		}
 	}
 }

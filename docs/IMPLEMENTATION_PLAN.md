@@ -227,15 +227,30 @@ tile), the client renders them walking smoothly, and the game is stable
 - Ghidra refs: D2Common `PATH_StepUnitAlongPath`, `AdvanceUnitPathStep`
   (0x6fd5d820), `PATH_SetVelocityFromDirection`.
 
-### S10 — Monster AI (comment-reserved)
-Per-monster AI events: target search, probabilistic action rolls, wander,
-reschedule. Start with SkeletonRaise/Zombie-class melee AI.
-- OpenD2: `D2ServerGame.cpp:304-308` (`UpdateMonsters`).
-- Ghidra: D2Game `MONSTER_UpdateAI` (0x6fc39662 — decompiled; documented rolls:
-  80% engage with target, 30% attack transition idle, 20% wander, 10-tick
-  reschedule), `MONSTER_ProcessAIState` (0x6fc3e640), `FindValidTargetUnit`,
-  `MONSTER_SelectWeightedSkill` (0x6fc43980), per-AI-type callbacks
-  (`MONSTER_RunAICallbacks_e0c0`).
+### S10 — Monster AI  ✅ DONE (2026-07-02)  — ported from Ghidra MONSTER_UpdateAI
+Per-monster AI in the `MonsterThink` event (S08). Verified in-game: a hostile
+test Fallen acquires the player, A*-chases around town obstacles (a 4-node path
+took it from dist 4 to adjacent), holds when adjacent, and correctly can't
+path through walls; it renders as the red Fallen sprite next to the player.
+- **Ported from D2Game `MONSTER_UpdateAI` (0x6fc39662):** acquire target; if in
+  range, **80%** roll (< 0x50) to engage = walk toward it (per
+  `MONSTER_ProcessUnitTargetDistance` mode-2 walk); if no target, **20%** roll
+  (< 0x14) to wander; reschedule +10 ticks. `ServerRand` now uses D2's monster
+  LCG multiplier **0x6AC690C5**. The 30% adjacent attack-transition is stubbed
+  for S11 combat.
+- **A* chase** (`D2ServerGame.cpp`): hostiles pursue via `D2ServerCollision`
+  A* (new per-monster path storage), `UpdateMonsters` walks one node/tick and
+  streams `NPCMOVECOORD` per node (client dead-reckons each adjacent tile, so
+  curved paths stay in sync). Town NPCs are non-hostile → static (S09 wander
+  removed for them). New `bHostile` in `Shared/D2TownNPCs.hpp` + a Fallen entry.
+- **Known follow-ups:** per-monster seeded RNG (D2 keys off `UnitAny.dwSeed2`);
+  aggro range is a fixed 18 (monstats has it); no unit-unit collision yet (the
+  player can walk onto a monster); attack/damage is S11; per-tick node packets
+  don't scale to many monsters (batch/whole-path send later); the Fallen is a
+  test vehicle until real monsters arrive with DRLG (S18).
+- Ghidra refs: `MONSTER_UpdateAI` (0x6fc39662),
+  `MONSTER_ProcessUnitTargetDistance` (0x6fc36970), `FindValidTargetUnit`,
+  `MONSTER_ProcessAIState` (0x6fc3e640).
 
 ### S11 — Combat: attack, damage, death
 Basic melee attack both ways: hit chance (AR vs defense), damage roll, life,

@@ -46,6 +46,14 @@ private:
 	DWORD m_npcIds[MAX_NPCS];
 	int m_numNPCs;
 
+	// Per-monster A* path (S10): chase/wander follow a collision-aware path so
+	// they route around town obstacles. Indexed by the m_npcIds slot.
+	static const int MAX_MON_PATH = 64;
+	D2PathStep m_monPath[MAX_NPCS][MAX_MON_PATH];
+	BYTE m_monPathLen[MAX_NPCS];
+	BYTE m_monPathIdx[MAX_NPCS];
+	int GetNPCSlot(DWORD dwUnitId);
+
 	// Timed event queue (S08) — substrate for AI/skills/spawns/quests.
 	D2ServerEventQueue m_events;
 
