@@ -86,6 +86,26 @@ D2UnitStrc *D2UnitList::GetPlayerUnit()
     return nullptr;
 }
 
+int D2UnitList::GetUnitsOfType(D2UnitType nType, D2UnitStrc **out, int maxOut)
+{
+    if (nType >= UNIT_MAX || out == nullptr || maxOut <= 0)
+    {
+        return 0;
+    }
+
+    int count = 0;
+    for (int i = 0; i < UNIT_HASH_SIZE && count < maxOut; i++)
+    {
+        D2UnitStrc *pCurrent = m_hashTable[nType][i];
+        while (pCurrent != nullptr && count < maxOut)
+        {
+            out[count++] = pCurrent;
+            pCurrent = pCurrent->pNext;
+        }
+    }
+    return count;
+}
+
 void D2UnitList::Clear()
 {
     for (int type = 0; type < UNIT_MAX; type++)

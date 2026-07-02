@@ -98,5 +98,7 @@ public:
     void RemoveUnit(D2UnitType nType, DWORD dwUnitId);
     D2UnitStrc *FindUnit(D2UnitType nType, DWORD dwUnitId);
     D2UnitStrc *GetPlayerUnit();
+    // Collect up to maxOut units of a type into out[]; returns the count written.
+    int GetUnitsOfType(D2UnitType nType, D2UnitStrc **out, int maxOut);
     void Clear();
 };

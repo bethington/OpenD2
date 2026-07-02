@@ -1,4 +1,5 @@
 #include "D2ServerGame.hpp"
+#include "../../Shared/D2TownNPCs.hpp"
 
 // engine is declared in D2Server.cpp
 extern D2ModuleImportStrc *engine;
@@ -18,7 +19,12 @@ D2ServerGame::D2ServerGame()
 	  m_nDifficulty(0),
 	  m_bExpansion(false),
 	  m_bInitialized(false),
-	  m_dwLocalPlayerId(0)
+	  m_dwLocalPlayerId(0),
+	  m_nCurrentLevel(0),
+	  m_playerPathLen(0),
+	  m_playerPathIndex(0),
+	  m_numNPCs(0),
+	  m_bNPCsSent(false)
 {
 }
 
@@ -67,13 +73,54 @@ void D2ServerGame::InitFromSave(D2GameConfigStrc *pConfig, OpenD2ConfigStrc *pOp
 
 	BYTE nCharClass = DeriveCharClass(pConfig);
 
-	// Create the local player
-	// Position 30,30 is a reasonable town center spawn point
+	// Build the collision/walkability grid for the starting level. Only the
+	// Act 1 town is playable right now (matches the client's forced load);
+	// later slices pass the real level from the load sequence.
+	m_nCurrentLevel = D2LEVEL_ACT1_TOWN;
+	bool bCollision = m_collision.BuildForLevel(m_nCurrentLevel, engine);
+
+	// Spawn at the map center (the town entry fallback the client also uses),
+	// snapped to the nearest walkable tile so pathfinding can start.
+	WORD spawnX = 30, spawnY = 30;
+	if (bCollision)
+	{
+		int cx = m_collision.GetWidth() / 2;
+		int cy = m_collision.GetHeight() / 2;
+		// Nudge to a walkable tile via a small outward search.
+		int found = 0;
+		for (int r = 0; r <= 12 && !found; r++)
+		{
+			for (int dy = -r; dy <= r && !found; dy++)
+			{
+				for (int dx = -r; dx <= r && !found; dx++)
+				{
+					if (m_collision.IsWalkable(cx + dx, cy + dy))
+					{
+						spawnX = (WORD)(cx + dx);
+						spawnY = (WORD)(cy + dy);
+						found = 1;
+					}
+				}
+			}
+		}
+		engine->Print(PRIORITY_MESSAGE,
+			"D2Server: collision grid %dx%d, %d walkable tiles, spawn (%d,%d)",
+			m_collision.GetWidth(), m_collision.GetHeight(),
+			m_collision.GetWalkableCount(), (int)spawnX, (int)spawnY);
+	}
+	else
+	{
+		engine->Print(PRIORITY_MESSAGE,
+			"D2Server: collision build FAILED for level %d, movement will be unconstrained",
+			m_nCurrentLevel);
+	}
+
+	// Create the local player at the resolved spawn tile.
 	D2UnitStrc *pPlayer = CreatePlayer(
 		sgdwNextUnitId++,
 		nCharClass,
 		pConfig->szCharName,
-		30, 30);
+		spawnX, spawnY);
 
 	if (pPlayer != nullptr)
 	{
@@ -86,6 +133,10 @@ void D2ServerGame::InitFromSave(D2GameConfigStrc *pConfig, OpenD2ConfigStrc *pOp
 		// Once we implement proper loading synchronization, the server will
 		// send ASSIGNPLAYER and the client workaround will be removed.
 	}
+
+	// Spawn the town NPCs (units only; ASSIGNNPC is sent from Tick once the
+	// client game exists).
+	SpawnTownNPCs();
 
 	m_bInitialized = true;
 
@@ -100,6 +151,14 @@ void D2ServerGame::InitFromSave(D2GameConfigStrc *pConfig, OpenD2ConfigStrc *pOp
 void D2ServerGame::Tick()
 {
 	m_dwFrameCount++;
+
+	// Announce town NPCs to the client once it has had time to create its
+	// in-game state (~1s after game start). Sent once.
+	if (!m_bNPCsSent && m_dwFrameCount >= 25)
+	{
+		SendNPCAssignments();
+		m_bNPCsSent = true;
+	}
 
 	UpdatePlayers();
 	UpdateMonsters();
@@ -209,6 +268,10 @@ void D2ServerGame::HandleClientPacket(D2Packet *pPacket)
 			pPlayer->wTargetY = wTargetY;
 			pPlayer->dwMode = bRunning ? PLRMODE_RN : PLRMODE_WL;
 
+			// Compute an A* path around obstacles (S04). Falls back to
+			// straight-line movement inside UpdatePlayers if no grid/path.
+			StartPlayerPath(pPlayer, wTargetX, wTargetY, bRunning);
+
 			// Send PLAYERMOVECOORD to client
 			// Format: BYTE type(0x0F), BYTE unitType, DWORD unitId, BYTE moveType,
 			//         WORD targetX, WORD targetY, 0x00, WORD currentX, WORD currentY
@@ -232,8 +295,30 @@ void D2ServerGame::HandleClientPacket(D2Packet *pPacket)
 	}
 	case D2CPACKET_INTERACT:
 	{
-		// S06: Will handle unit interaction
-		// Format: BYTE type(0x13), DWORD type, DWORD id
+		// S06: unit interaction. Format: BYTE type(0x13), DWORD actorType,
+		// DWORD actorId. Acknowledge with NPCINFO so the client can open its
+		// interaction (dialog trees / vendor come in later slices).
+		DWORD dwActorType = *(DWORD *)(data + 1);
+		DWORD dwActorId = *(DWORD *)(data + 5);
+
+		D2UnitStrc *pTarget = m_units.FindUnit((D2UnitType)dwActorType, dwActorId);
+		if (pTarget != nullptr)
+		{
+			D2Packet response;
+			memset(&response, 0, sizeof(response));
+			response.nPacketType = D2SPACKET_NPCINFO;
+
+			BYTE *rdata = (BYTE *)&response;
+			*(rdata + 1) = (BYTE)pTarget->nUnitType;
+			*(DWORD *)(rdata + 2) = pTarget->dwUnitId;
+			// bytes 6.. are NPC state info (menu availability etc.) — unused
+			// for now; the client resolves the name from its own unit list.
+
+			SendToClient(&response);
+
+			engine->Print(PRIORITY_MESSAGE, "D2Server: INTERACT with unit id=%u type=%u",
+						  dwActorId, dwActorType);
+		}
 		break;
 	}
 	default:
@@ -261,10 +346,60 @@ void D2ServerGame::UpdatePlayers()
 	if (pPlayer->dwMode != PLRMODE_WL && pPlayer->dwMode != PLRMODE_RN)
 		return;
 
-	if (pPlayer->wX == pPlayer->wTargetX && pPlayer->wY == pPlayer->wTargetY)
+	bool bArrived = false;
+
+	if (m_playerPathIndex < m_playerPathLen)
 	{
-		// Arrived at destination — stop
+		// Follow the A* path: advance one node per tick (two when running).
+		int speed = (pPlayer->dwMode == PLRMODE_RN) ? 2 : 1;
+		for (int s = 0; s < speed && m_playerPathIndex < m_playerPathLen; s++)
+		{
+			D2PathStep step = m_playerPath[m_playerPathIndex++];
+			pPlayer->wX = (WORD)step.x;
+			pPlayer->wY = (WORD)step.y;
+		}
+		bArrived = (m_playerPathIndex >= m_playerPathLen);
+	}
+	else if (pPlayer->wX == pPlayer->wTargetX && pPlayer->wY == pPlayer->wTargetY)
+	{
+		bArrived = true;
+	}
+	else
+	{
+		// No path available (no grid, or A* found none): fall back to the
+		// original straight-line step so movement never fully breaks.
+		int speed = (pPlayer->dwMode == PLRMODE_RN) ? 2 : 1;
+		int dx = (int)pPlayer->wTargetX - (int)pPlayer->wX;
+		int dy = (int)pPlayer->wTargetY - (int)pPlayer->wY;
+		if (dx > speed) dx = speed;
+		if (dx < -speed) dx = -speed;
+		if (dy > speed) dy = speed;
+		if (dy < -speed) dy = -speed;
+
+		// Respect collision if we have a grid.
+		int nx = (int)pPlayer->wX + dx;
+		int ny = (int)pPlayer->wY + dy;
+		if (!m_collision.IsBuilt() || m_collision.IsWalkable(nx, ny))
+		{
+			pPlayer->wX = (WORD)nx;
+			pPlayer->wY = (WORD)ny;
+		}
+		else
+		{
+			bArrived = true; // blocked; stop here
+		}
+		if (pPlayer->wX == pPlayer->wTargetX && pPlayer->wY == pPlayer->wTargetY)
+			bArrived = true;
+	}
+
+	if (bArrived)
+	{
+		// Arrived at destination (or as close as the path reached) — stop.
 		pPlayer->dwMode = PLRMODE_TN;
+		pPlayer->wTargetX = pPlayer->wX;
+		pPlayer->wTargetY = pPlayer->wY;
+		m_playerPathLen = 0;
+		m_playerPathIndex = 0;
 
 		D2Packet packet;
 		memset(&packet, 0, sizeof(packet));
@@ -280,24 +415,97 @@ void D2ServerGame::UpdatePlayers()
 		*(data + 12) = (BYTE)(pPlayer->dwHP >> 8); // life as byte
 
 		SendToClient(&packet);
+	}
+}
+
+/*
+ *	Compute an A* path for the local player from its current tile to the target.
+ *	On success the per-tick follower in UpdatePlayers walks the nodes; on failure
+ *	(no grid or unreachable) the follower straight-lines with collision checks.
+ */
+void D2ServerGame::StartPlayerPath(D2UnitStrc *pPlayer, WORD wTargetX, WORD wTargetY, bool bRunning)
+{
+	(void)bRunning;
+	m_playerPathLen = 0;
+	m_playerPathIndex = 0;
+
+	if (!m_collision.IsBuilt())
 		return;
+
+	m_playerPathLen = m_collision.FindPath(
+		(int)pPlayer->wX, (int)pPlayer->wY,
+		(int)wTargetX, (int)wTargetY,
+		m_playerPath, MAX_PATH_STEPS);
+	m_playerPathIndex = 0;
+}
+
+/*
+ *	Spawn the Act 1 town NPCs as monster units at their (walkable-snapped) tiles.
+ *	Units only; the client is told about them from Tick via ASSIGNNPC.
+ */
+void D2ServerGame::SpawnTownNPCs()
+{
+	m_numNPCs = 0;
+	for (int i = 0; i < g_numTownNPCs && m_numNPCs < MAX_NPCS; i++)
+	{
+		const D2TownNPCDef &def = g_townNPCs[i];
+
+		WORD x = (WORD)def.nTileX;
+		WORD y = (WORD)def.nTileY;
+		if (m_collision.IsBuilt() && !m_collision.IsWalkable(x, y))
+		{
+			// Nudge to a nearby walkable tile.
+			int found = 0;
+			for (int r = 1; r <= 8 && !found; r++)
+			{
+				for (int dy = -r; dy <= r && !found; dy++)
+				{
+					for (int dx = -r; dx <= r && !found; dx++)
+					{
+						if (m_collision.IsWalkable(def.nTileX + dx, def.nTileY + dy))
+						{
+							x = (WORD)(def.nTileX + dx);
+							y = (WORD)(def.nTileY + dy);
+							found = 1;
+						}
+					}
+				}
+			}
+		}
+
+		D2UnitStrc *pNPC = CreateMonster(sgdwNextUnitId++, def.wClassId, x, y);
+		if (pNPC != nullptr)
+			m_npcIds[m_numNPCs++] = pNPC->dwUnitId;
+	}
+}
+
+/*
+ *	Tell the client about each spawned town NPC via ASSIGNNPC (0xAC).
+ *	Packet: BYTE type, DWORD actorID, WORD classId, WORD x, WORD y, BYTE life.
+ */
+void D2ServerGame::SendNPCAssignments()
+{
+	for (int i = 0; i < m_numNPCs; i++)
+	{
+		D2UnitStrc *pNPC = m_units.FindUnit(UNIT_MONSTER, m_npcIds[i]);
+		if (pNPC == nullptr)
+			continue;
+
+		D2Packet packet;
+		memset(&packet, 0, sizeof(packet));
+		packet.nPacketType = D2SPACKET_ASSIGNNPC;
+
+		BYTE *data = (BYTE *)&packet;
+		*(DWORD *)(data + 1) = pNPC->dwUnitId;
+		*(WORD *)(data + 5) = (WORD)pNPC->dwClassId;
+		*(WORD *)(data + 7) = pNPC->wX;
+		*(WORD *)(data + 9) = pNPC->wY;
+		*(data + 11) = (BYTE)(pNPC->dwHP >> 8);
+
+		SendToClient(&packet);
 	}
 
-	// Move one step toward target (straight line, 1 tile per tick)
-	// Speed: walk = 1 tile/tick, run = 2 tiles/tick
-	int speed = (pPlayer->dwMode == PLRMODE_RN) ? 2 : 1;
-
-	int dx = (int)pPlayer->wTargetX - (int)pPlayer->wX;
-	int dy = (int)pPlayer->wTargetY - (int)pPlayer->wY;
-
-	// Clamp movement to speed
-	if (dx > speed) dx = speed;
-	if (dx < -speed) dx = -speed;
-	if (dy > speed) dy = speed;
-	if (dy < -speed) dy = -speed;
-
-	pPlayer->wX = (WORD)((int)pPlayer->wX + dx);
-	pPlayer->wY = (WORD)((int)pPlayer->wY + dy);
+	engine->Print(PRIORITY_MESSAGE, "D2Server: sent %d town NPC assignments", m_numNPCs);
 }
 
 /*

@@ -116,6 +116,7 @@ namespace ClientPacket
 	void ProcessPlayerJoined(D2Packet *pPacket);
 	void ProcessPlayerLeft(D2Packet *pPacket);
 	void ProcessAssignNPC(D2Packet *pPacket);
+	void ProcessNPCInfo(D2Packet *pPacket);
 	void ProcessRemoveObject(D2Packet *pPacket);
 	void ProcessPlayerStop(D2Packet *pPacket);
 	void ProcessPlayerMoveCoord(D2Packet *pPacket);

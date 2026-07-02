@@ -10,6 +10,7 @@
 #include "Game/D2Game.hpp"
 #include "Game/D2World.hpp"
 #include "Game/D2Input.hpp"
+#include "../../Shared/D2TownNPCs.hpp"
 #ifdef _DEBUG
 #include "D2ClientDebug.hpp"
 #endif
@@ -319,23 +320,60 @@ static void D2Client_HandleInput()
 		}
 	}
 
-	// Handle worldspace clicking (S02: click-to-move)
+	// Per-frame hover highlight for units under the cursor (S06)
+	if (cl.gamestate == GS_INGAME && gpWorld != nullptr && gpWorld->IsLoaded())
+	{
+		gpWorld->UpdateHover((float)cl.dwMouseX, (float)cl.dwMouseY);
+	}
+
+	// Handle worldspace clicking (S02: click-to-move, S06: click NPC to interact)
 	if (cl.gamestate == GS_INGAME && cl.bMouseClicked && gpWorld != nullptr && gpWorld->IsLoaded())
 	{
-		// Convert screen mouse position to tile coordinates
-		int tileX, tileY;
-		gpWorld->ScreenToTile((float)cl.dwMouseX, (float)cl.dwMouseY, tileX, tileY);
+		D2UnitStrc *pNPC = gpWorld->PickUnit((float)cl.dwMouseX, (float)cl.dwMouseY);
+		if (pNPC != nullptr)
+		{
+			// Clicked an NPC: select it, approach it, and interact.
+			gpWorld->SetSelectedUnit(pNPC->dwUnitId);
 
-		// Send walk command to the server
-		D2Packet packet;
-		memset(&packet, 0, sizeof(packet));
-		packet.nPacketType = D2CPACKET_WALKCOORD;
+			// Walk toward the NPC's tile (pathfinding stops adjacent).
+			D2Packet walk;
+			memset(&walk, 0, sizeof(walk));
+			walk.nPacketType = D2CPACKET_WALKCOORD;
+			BYTE *wd = (BYTE *)&walk;
+			*(WORD *)(wd + 1) = pNPC->wX;
+			*(WORD *)(wd + 3) = pNPC->wY;
+			engine->NET_SendClientPacket(&walk);
 
-		BYTE *data = (BYTE *)&packet;
-		*(WORD *)(data + 1) = (WORD)tileX;
-		*(WORD *)(data + 3) = (WORD)tileY;
+			// Tell the server we want to interact with this actor.
+			D2Packet inter;
+			memset(&inter, 0, sizeof(inter));
+			inter.nPacketType = D2CPACKET_INTERACT;
+			BYTE *id = (BYTE *)&inter;
+			*(DWORD *)(id + 1) = (DWORD)pNPC->nUnitType;
+			*(DWORD *)(id + 5) = pNPC->dwUnitId;
+			engine->NET_SendClientPacket(&inter);
 
-		engine->NET_SendClientPacket(&packet);
+			// The "Talking to <name>" status is set when the server's NPCINFO
+			// ack arrives (ProcessNPCInfo), so seeing it confirms the round-trip.
+		}
+		else
+		{
+			// Clicked the ground: walk there.
+			gpWorld->SetSelectedUnit(0);
+
+			int tileX, tileY;
+			gpWorld->ScreenToTile((float)cl.dwMouseX, (float)cl.dwMouseY, tileX, tileY);
+
+			D2Packet packet;
+			memset(&packet, 0, sizeof(packet));
+			packet.nPacketType = D2CPACKET_WALKCOORD;
+
+			BYTE *data = (BYTE *)&packet;
+			*(WORD *)(data + 1) = (WORD)tileX;
+			*(WORD *)(data + 3) = (WORD)tileY;
+
+			engine->NET_SendClientPacket(&packet);
+		}
 	}
 }
 
@@ -738,6 +776,9 @@ static bool D2Client_HandlePacket(D2Packet *pPacket)
 		break;
 	case D2SPACKET_ASSIGNNPC:
 		ClientPacket::ProcessAssignNPC(pPacket);
+		break;
+	case D2SPACKET_NPCINFO:
+		ClientPacket::ProcessNPCInfo(pPacket);
 		break;
 	case D2SPACKET_REMOVEOBJECT:
 		ClientPacket::ProcessRemoveObject(pPacket);

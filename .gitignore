@@ -79,3 +79,11 @@ Tools/D2SaveParser/extracted_*.txt
 Tools/D2SaveParser/pkexplode.*
 Tools/D2SaveParser/pk_wrapper.obj
 Tools/D2SaveParser/*.log
+
+# Runtime debug logs (game writes these to CWD)
+debug.log
+debug_engine.log
+s04_collision.log
+
+# Third-party tools (aseprite has its own nested git repo)
+Tools/aseprite/

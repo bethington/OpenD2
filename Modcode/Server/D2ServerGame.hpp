@@ -1,6 +1,7 @@
 #pragma once
 #include "D2Server.hpp"
 #include "../Client/Game/D2Unit.hpp"
+#include "D2ServerCollision.hpp"
 
 /*
  *	Server-side game state manager.
@@ -25,6 +26,25 @@ private:
 
 	// Local player info (from save data)
 	DWORD m_dwLocalPlayerId;
+
+	// Level geometry / collision (S04)
+	int m_nCurrentLevel;
+	D2ServerCollision m_collision;
+
+	// Local player path (tile steps toward the movement target). S04 keeps a
+	// single path for the local player; monsters get their own in S10.
+	static const int MAX_PATH_STEPS = 128;
+	D2PathStep m_playerPath[MAX_PATH_STEPS];
+	int m_playerPathLen;
+	int m_playerPathIndex;
+
+	// Town NPCs (S05). Spawned on init; ASSIGNNPC packets are sent once the
+	// client is ready (a few ticks in), since the local client game is created
+	// after the server's first frames.
+	static const int MAX_NPCS = 16;
+	DWORD m_npcIds[MAX_NPCS];
+	int m_numNPCs;
+	bool m_bNPCsSent;
 
 public:
 	D2ServerGame();
@@ -58,6 +78,14 @@ private:
 	// Per-unit-type update functions (to be expanded in later slices)
 	void UpdatePlayers();
 	void UpdateMonsters();
+
+	// Begin walking/running the local player to a target tile using A*.
+	void StartPlayerPath(D2UnitStrc *pPlayer, WORD wTargetX, WORD wTargetY, bool bRunning);
+
+	// S05: spawn the Act 1 town NPCs and (once the client is ready) tell the
+	// client about them via ASSIGNNPC.
+	void SpawnTownNPCs();
+	void SendNPCAssignments();
 };
 
 // Global server game instance (nullptr when not in a game)
