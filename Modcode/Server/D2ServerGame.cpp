@@ -190,7 +190,8 @@ D2UnitStrc *D2ServerGame::CreatePlayer(DWORD dwUnitId, BYTE nCharClass,
 		pUnit->szName[15] = '\0';
 	}
 
-	// Default stats (will be populated from save data in slice S07)
+	// Placeholder stats until the client syncs the real save stats via
+	// D2CPACKET_SETCHARSTATS (S07); overwritten on the player's first frame.
 	pUnit->dwHP = 100 << 8;
 	pUnit->dwHPMax = 100 << 8;
 	pUnit->dwMana = 50 << 8;
@@ -290,6 +291,35 @@ void D2ServerGame::HandleClientPacket(D2Packet *pPacket)
 			*(WORD *)(rdata + 14) = pPlayer->wY;
 
 			SendToClient(&response);
+		}
+		break;
+	}
+	case D2CPACKET_SETCHARSTATS:
+	{
+		// S07: adopt the local player's real stats (parsed from the .d2s by the
+		// client) into the authoritative server unit, replacing the CreatePlayer
+		// defaults. Layout matches D2Client_ApplySaveStatsToPlayer.
+		D2UnitStrc *pPlayer = m_units.FindUnit(UNIT_PLAYER, m_dwLocalPlayerId);
+		if (pPlayer != nullptr)
+		{
+			pPlayer->nStrength = *(WORD *)(data + 1);
+			pPlayer->nDexterity = *(WORD *)(data + 3);
+			pPlayer->nVitality = *(WORD *)(data + 5);
+			pPlayer->nEnergy = *(WORD *)(data + 7);
+			pPlayer->dwHP = *(DWORD *)(data + 9);
+			pPlayer->dwHPMax = *(DWORD *)(data + 13);
+			pPlayer->dwMana = *(DWORD *)(data + 17);
+			pPlayer->dwManaMax = *(DWORD *)(data + 21);
+			pPlayer->dwStamina = *(DWORD *)(data + 25);
+			pPlayer->dwStaminaMax = *(DWORD *)(data + 29);
+			pPlayer->dwLevel = *(WORD *)(data + 33);
+			pPlayer->dwExp = *(DWORD *)(data + 35);
+			pPlayer->dwGold = *(DWORD *)(data + 39);
+
+			engine->Print(PRIORITY_MESSAGE,
+				"D2Server: player stats synced - Lv%d HP%d/%d STR%d",
+				(int)pPlayer->dwLevel, (int)(pPlayer->dwHP >> 8),
+				(int)(pPlayer->dwHPMax >> 8), (int)pPlayer->nStrength);
 		}
 		break;
 	}

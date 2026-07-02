@@ -58,6 +58,13 @@ struct D2UnitStrc
     DWORD dwLevel;      // Character/monster level
     DWORD dwExp;        // Experience points
 
+    // Core attributes (from the .d2s save for players; slice S07)
+    WORD nStrength;
+    WORD nDexterity;
+    WORD nVitality;
+    WORD nEnergy;
+    DWORD dwGold;
+
     // From Ghidra: GetUnitLightRadius, GetMonsterLightRadius
     BYTE nLightRadius;
 

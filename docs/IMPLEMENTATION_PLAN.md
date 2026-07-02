@@ -152,14 +152,34 @@ ring; clicking selects him (yellow ring), walks the player over, and the
 - Ghidra refs (for faithful hit-testing + dialog): D2Client unit-under-cursor
   pick, D2Game interaction/NPC-menu handlers, `D2SPACKET_NPCINFO` layout.
 
-### S07 — StatList system + stats from saves (comment-reserved)
-Port the stat system (base + modifier chains) and populate the player from the
-`.d2s` file instead of defaults.
-- OpenD2: `D2ServerGame.cpp:134`, `Modcode/Client/D2Client_SaveParse.cpp`,
-  `Tools/D2SaveParser/` (bit-reader already exists).
-- Ghidra: D2Common `STAT_*`/`STATS_*` (161 functions) —
-  `STATS_DecodeSaveStat` (0x6fd79d90), stat-list mod chains
-  (`STAT_FreeStatListModChain`), itemstatcost.txt-driven behavior.
+### S07 — Stats from saves  ✅ DONE (2026-07-02)  — completes Phase 1
+Populate the player unit from the `.d2s` instead of hardcoded defaults.
+Verified in-game: HUD shows Lv94 HP 1307/754 MP 338/201 sourced from the live
+unit; server log confirmed its authoritative unit synced to
+Lv94 HP1307/754 STR163 DEX211 VIT176 ENE15 gold=18364.
+- The `.d2s` stat block was already parsed (`D2Client_SaveParse.cpp` →
+  `cl.currentSave.extended`) and the character screen already displays it, so
+  the gap was the *unit* carrying real stats.
+- `D2UnitStrc` gains str/dex/vit/energy/gold. The client fills its player unit
+  from the save (`D2Client_ApplySaveStatsToPlayer`) and syncs to the server via
+  new `D2CPACKET_SETCHARSTATS` (0x5A); the server adopts them into its
+  authoritative unit, replacing the `CreatePlayer` placeholders. The in-game
+  HUD (`IngameMain`) now reads HP/mana/level from the live unit.
+- **Known follow-ups:**
+  1. **Not a full StatList yet** — this is a flat stat copy, not the base +
+     item/buff modifier-chain system (`STAT_*` mod chains). Build the real
+     StatList when items/buffs need derived stats (S15/S28); `maxHP` here is the
+     save's base value (item life bonuses aren't recomputed, so current can
+     exceed shown max, as in the raw save).
+  2. **Client→server sync is backwards vs retail** — real D2 is server-
+     authoritative (server reads the save, pushes stats to the client). This
+     bridge fits OpenD2's current client-reads-save flow; invert it when the
+     server owns save loading. D2BitReader is client-only today.
+  3. Ghidra unavailable this slice — `STATS_DecodeSaveStat` (0x6fd79d90) /
+     itemstatcost-driven behavior not cross-checked; the CSvBits widths come
+     from the working client parser.
+- Ghidra refs (for the full StatList): D2Common `STAT_*`/`STATS_*` (161 fns),
+  `STATS_DecodeSaveStat` (0x6fd79d90), `STAT_FreeStatListModChain`.
 
 ## Phase 2 — A living, dangerous world (S08–S12)
 

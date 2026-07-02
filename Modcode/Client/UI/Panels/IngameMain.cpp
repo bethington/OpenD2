@@ -1,4 +1,5 @@
 #include "IngameMain.hpp"
+#include "../../Game/D2Game.hpp"
 #include <allegro5/allegro_primitives.h>
 
 // Stat IDs for HUD display
@@ -68,26 +69,33 @@ void IngameMain::Draw()
     // Draw a simple dark bar at the bottom of the screen
     al_draw_filled_rectangle(0, 720 - 40, 1280, 720, al_map_rgba(0, 0, 0, 180));
 
-    // Update HP/Mana from save data
-    D2SaveExtendedData &ext = cl.currentSave.extended;
-    DWORD hp = 0, maxhp = 0, mana = 0, maxmana = 0;
-    for (int i = 0; i < ext.nStatCount; i++)
+    // HP/Mana/Level from the live player unit (S07: populated from the save and
+    // kept authoritative by the server). Fall back to the save data if the unit
+    // is not available yet.
+    DWORD hp = 0, maxhp = 0, mana = 0, maxmana = 0, level = 0;
+    D2UnitStrc *pl = (gpGame != nullptr) ? gpGame->GetLocalPlayer() : nullptr;
+    if (pl != nullptr && pl->dwHPMax > 0)
     {
-        switch (ext.stats[i].nStatId)
+        hp = pl->dwHP >> 8;
+        maxhp = pl->dwHPMax >> 8;
+        mana = pl->dwMana >> 8;
+        maxmana = pl->dwManaMax >> 8;
+        level = pl->dwLevel;
+    }
+    else
+    {
+        D2SaveExtendedData &ext = cl.currentSave.extended;
+        for (int i = 0; i < ext.nStatCount; i++)
         {
-        case HUD_STAT_HP:
-            hp = ext.stats[i].dwValue >> 8;
-            break;
-        case HUD_STAT_MAXHP:
-            maxhp = ext.stats[i].dwValue >> 8;
-            break;
-        case HUD_STAT_MANA:
-            mana = ext.stats[i].dwValue >> 8;
-            break;
-        case HUD_STAT_MAXMANA:
-            maxmana = ext.stats[i].dwValue >> 8;
-            break;
+            switch (ext.stats[i].nStatId)
+            {
+            case HUD_STAT_HP: hp = ext.stats[i].dwValue >> 8; break;
+            case HUD_STAT_MAXHP: maxhp = ext.stats[i].dwValue >> 8; break;
+            case HUD_STAT_MANA: mana = ext.stats[i].dwValue >> 8; break;
+            case HUD_STAT_MAXMANA: maxmana = ext.stats[i].dwValue >> 8; break;
+            }
         }
+        level = cl.currentSave.header.nCharLevel;
     }
 
     char16_t buf[64];
@@ -100,7 +108,7 @@ void IngameMain::Draw()
     m_manaText->Draw();
 
     // Level
-    D2Lib::qsnprintf(buf, 64, u"Lv %d", (int)cl.currentSave.header.nCharLevel);
+    D2Lib::qsnprintf(buf, 64, u"Lv %d", (int)level);
     m_levelText->SetText(buf);
     m_levelText->Draw();
 
