@@ -292,7 +292,11 @@ enum D2ClientPacketTypes
 	D2CPACKET_UNUSED57 = 0x57,
 	D2CPACKET_QUESTCOMPLETE = 0x58,	// WORD questID (sizeof = 3) - mark a quest as being complete
 	D2CPACKET_MOVEACTOR = 0x59,		// DWORD actorType, DWORD actorId, DWORD x, DWORD y (sizeof = 17) - make an actor move
-	D2CPACKET_UNUSED5A = 0x5A,
+	D2CPACKET_SETCHARSTATS = 0x5A,	// OpenD2 S07: client syncs the local player's
+									// stats parsed from the .d2s to the server.
+									// WORD str, dex, vit, energy; DWORD curHP, maxHP,
+									// curMana, maxMana, curStam, maxStam (all <<8);
+									// WORD level; DWORD exp, gold (sizeof = 43)
 	D2CPACKET_UNUSED5B = 0x5B,
 	D2CPACKET_UNUSED5C = 0x5C,
 	D2CPACKET_HOSTILE = 0x5D,		// BYTE button, BYTE onoff, DWORD playerID (sizeof = 7) - either squelch a player or go hostile with them

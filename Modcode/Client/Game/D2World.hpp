@@ -48,6 +48,22 @@ public:
         tileY = (int)((wy / (float)HALF_H - wx / (float)HALF_W) / 2.0f);
     }
 
+    // S06: unit interaction. Return the monster/NPC unit under a screen point
+    // (nullptr if none). Uses the current camera and the same tile projection
+    // as DrawUnits, with a humanoid-sized bounding box above the feet anchor.
+    D2UnitStrc *PickUnit(float screenX, float screenY);
+
+    // Update the hovered unit from the mouse position (called each frame).
+    void UpdateHover(float screenX, float screenY);
+
+    // Selection (set when the player clicks an NPC).
+    void SetSelectedUnit(DWORD dwUnitId) { m_selectedUnitId = dwUnitId; }
+    DWORD GetSelectedUnitId() const { return m_selectedUnitId; }
+    DWORD GetHoveredUnitId() const { return m_hoveredUnitId; }
+
+    // Show a transient interaction status message (e.g. "Talking to Warriv").
+    void SetInteractMessage(const char *msg);
+
 private:
     // Tile constants (Diablo 2 isometric)
     static const int TILE_WIDTH = 160;
@@ -98,6 +114,17 @@ private:
     IRenderObject *m_debugText;
     int m_tokenDebugFrames;
 
+    // S06: interaction state
+    DWORD m_hoveredUnitId;      // unit under the cursor (0 = none)
+    DWORD m_selectedUnitId;     // last clicked NPC (0 = none)
+    IRenderObject *m_hoverText; // NPC name label above the hovered unit
+    IRenderObject *m_interactText; // transient "Talking to X" message
+    char m_interactMsg[64];
+    double m_interactMsgUntil;  // al_get_time() when the message expires
+    // Compute a monster unit's on-screen draw anchor (feet). Returns false if
+    // no render camera is available.
+    void GetUnitScreenAnchor(D2UnitStrc *pUnit, float &drawX, float &drawY);
+
     // Unit rendering (S01: token-based character rendering in world)
     struct UnitRenderInfo
     {
@@ -106,6 +133,11 @@ private:
         DWORD dwUnitId;
         D2UnitType nUnitType;
         int nLastMode; // track mode changes for animation updates
+        // S09: smooth interpolated tile position for monster movement.
+        float fDrawTileX;
+        float fDrawTileY;
+        bool bDrawInit;
+        int nLastDir;
     };
     std::vector<UnitRenderInfo> m_unitRenders;
 

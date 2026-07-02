@@ -8,6 +8,7 @@
  */
 
 #include "structs.h"
+#include "animdata.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,6 +48,48 @@ char editor_bridge_basepath[512] = "";
 // ============================================================================
 // Initialization
 // ============================================================================
+
+/*
+ *	Look up frames-per-direction and speed for a COF (e.g. "AMTNHTH") from
+ *	AnimData.d2, loading the file on first use. Returns 0 on success, -1 if
+ *	the record is missing. Speed is 256-based: frames advanced per 25Hz game
+ *	tick = speed / 256.
+ *
+ *	basePath is required because EditorLib is statically linked into both
+ *	game.exe and D2Client.dll, so each module has its own copy of the editor
+ *	globals. The renderer (game.exe copy) is never run through the full
+ *	editor_bridge_init, so we lazily set mod_dir[0] here from the caller's
+ *	basepath before loading AnimData.d2.
+ */
+int editor_bridge_get_anim_info(const char *basePath, const char *cofName, long *fpd, long *speed)
+{
+	static int animdata_load_attempted = 0;
+
+	*fpd = 0;
+	*speed = 0;
+
+	// Ensure this module's copy of mod_dir[0] points at the data root so
+	// misc_load_mpq_file() can resolve Data\Global\AnimData.d2.
+	if (glb_config.mod_dir[0] == NULL && basePath != NULL)
+	{
+		char *dir = _strdup(basePath);
+		size_t len = strlen(dir);
+		while (len > 0 && (dir[len - 1] == '\\' || dir[len - 1] == '/'))
+			dir[--len] = '\0';
+		glb_config.mod_dir[0] = dir;
+	}
+
+	if (glb_config.mod_dir[0] == NULL)
+		return -1;
+
+	if (!animdata_load_attempted)
+	{
+		animdata_load_attempted = 1;
+		animdata_load();
+	}
+
+	return animdata_get_cof_info((char *)cofName, fpd, speed);
+}
 
 void editor_bridge_set_basepath(const char *basePath)
 {

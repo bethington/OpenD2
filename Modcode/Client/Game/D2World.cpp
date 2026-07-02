@@ -1,7 +1,9 @@
 #include "D2World.hpp"
 #include "D2Game.hpp"
 #include "../../../Shared/D2DebugLog.hpp"
+#include "../../../Shared/D2TownNPCs.hpp"
 #include <allegro5/allegro_primitives.h>
+#include <math.h>
 
 D2ClientWorld *gpWorld = nullptr;
 
@@ -20,17 +22,35 @@ D2ClientWorld::D2ClientWorld()
       m_playerDrawY(-1.0f),
       m_debugText(nullptr),
       m_tokenDebugFrames(0),
+      m_hoveredUnitId(0),
+      m_selectedUnitId(0),
+      m_hoverText(nullptr),
+      m_interactText(nullptr),
+      m_interactMsgUntil(0.0),
       m_spawnX(0),
       m_spawnY(0),
       m_act(0)
 {
     m_statusText[0] = '\0';
+    m_interactMsg[0] = '\0';
     m_debugText = engine->renderer->AllocateObject(0);
     if (m_debugText)
     {
         m_debugText->AttachFontResource(cl.font16);
         m_debugText->SetTextColor(TextColor_Gold);
         m_debugText->SetDrawCoords(10, 10, 0, 0);
+    }
+    m_hoverText = engine->renderer->AllocateObject(3);
+    if (m_hoverText)
+    {
+        m_hoverText->AttachFontResource(cl.font16);
+        m_hoverText->SetTextColor(TextColor_White);
+    }
+    m_interactText = engine->renderer->AllocateObject(3);
+    if (m_interactText)
+    {
+        m_interactText->AttachFontResource(cl.font16);
+        m_interactText->SetTextColor(TextColor_Gold);
     }
 }
 
@@ -41,6 +61,16 @@ D2ClientWorld::~D2ClientWorld()
     {
         engine->renderer->Remove(m_debugText);
         m_debugText = nullptr;
+    }
+    if (m_hoverText)
+    {
+        engine->renderer->Remove(m_hoverText);
+        m_hoverText = nullptr;
+    }
+    if (m_interactText)
+    {
+        engine->renderer->Remove(m_interactText);
+        m_interactText = nullptr;
     }
 }
 
@@ -395,6 +425,17 @@ void D2ClientWorld::EnsureUnitRender(D2UnitStrc *pUnit)
         info.token = engine->graphics->CreateReference(TOKEN_CHAR, g_szClassTokens[charClass]);
         D2LOG(D2LogCat::Token, "EnsureUnitRender: token=%p", (void*)info.token);
     }
+    else if (pUnit->nUnitType == UNIT_MONSTER)
+    {
+        // S05: town NPCs. Map the (synthetic) class id to a monster token.
+        const char *token = D2_GetTownNPCToken((WORD)pUnit->dwClassId);
+        if (token != nullptr)
+        {
+            D2LOG(D2LogCat::Token, "EnsureUnitRender: creating monster token '%s' (class=%d)",
+                token, (int)pUnit->dwClassId);
+            info.token = engine->graphics->CreateReference(TOKEN_MONSTER, token);
+        }
+    }
 
     if (info.token != nullptr)
     {
@@ -434,6 +475,108 @@ void D2ClientWorld::CleanupUnitRenders()
 }
 
 /*
+ *	Compute a monster unit's on-screen draw anchor (feet), matching DrawUnits.
+ */
+void D2ClientWorld::GetUnitScreenAnchor(D2UnitStrc *pUnit, float &drawX, float &drawY)
+{
+    float sx, sy;
+    TileToScreenF((float)pUnit->wX, (float)pUnit->wY, sx, sy);
+    drawX = sx + HALF_W;
+    drawY = sy + HALF_H;
+}
+
+/*
+ *	Return the monster/NPC unit whose sprite covers the given screen point, or
+ *	nullptr. Uses a humanoid-sized box above the feet anchor; ties break to the
+ *	unit whose torso is closest to the cursor.
+ */
+D2UnitStrc *D2ClientWorld::PickUnit(float screenX, float screenY)
+{
+    if (gpGame == nullptr)
+        return nullptr;
+
+    D2UnitStrc *units[64];
+    int n = gpGame->GetUnits().GetUnitsOfType(UNIT_MONSTER, units, 64);
+
+    D2UnitStrc *best = nullptr;
+    float bestDist = 1e18f;
+    for (int i = 0; i < n; i++)
+    {
+        float ax, ay;
+        GetUnitScreenAnchor(units[i], ax, ay);
+
+        if (screenX >= ax - 32.0f && screenX <= ax + 32.0f &&
+            screenY >= ay - 96.0f && screenY <= ay + 8.0f)
+        {
+            float dx = screenX - ax;
+            float dy = screenY - (ay - 40.0f); // aim at torso
+            float d = dx * dx + dy * dy;
+            if (d < bestDist)
+            {
+                bestDist = d;
+                best = units[i];
+            }
+        }
+    }
+    return best;
+}
+
+void D2ClientWorld::UpdateHover(float screenX, float screenY)
+{
+    D2UnitStrc *u = PickUnit(screenX, screenY);
+    m_hoveredUnitId = (u != nullptr) ? u->dwUnitId : 0;
+}
+
+void D2ClientWorld::SetInteractMessage(const char *msg)
+{
+    if (msg == nullptr)
+    {
+        m_interactMsg[0] = '\0';
+        m_interactMsgUntil = 0.0;
+        return;
+    }
+    strncpy(m_interactMsg, msg, sizeof(m_interactMsg) - 1);
+    m_interactMsg[sizeof(m_interactMsg) - 1] = '\0';
+    m_interactMsgUntil = al_get_time() + 3.0; // visible for 3 seconds
+}
+
+/*
+ *	Map a screen-space movement vector to a DCC direction index.
+ *
+ *	Rotation order: index 0 = South (screen-down), increasing clockwise
+ *	(S, SW, W, NW, N, NE, E, SE for 8 directions). DCC files store the four
+ *	diagonals first, then cardinals, then in-betweens, so the rotation index
+ *	is remapped to the file's storage order (per the DCC format spec; verify
+ *	facing in-game and adjust here if mirrored).
+ */
+static int MapScreenDirToDcc(float sdx, float sdy, int nDirs)
+{
+	static const int remap8[8] = { 4, 0, 5, 1, 6, 2, 7, 3 };
+	static const int remap16[16] = { 4, 8, 0, 9, 5, 10, 1, 11, 6, 12, 2, 13, 7, 14, 3, 15 };
+	static const int remap32[32] = { 4, 16, 8, 17, 0, 18, 9, 19, 5, 20, 10, 21, 1, 22, 11, 23,
+									 6, 24, 12, 25, 2, 26, 13, 27, 7, 28, 14, 29, 3, 30, 15, 31 };
+	const float TWO_PI = 6.2831853f;
+
+	// 0 at screen-down (0,+1), increasing toward screen-left (-1,0)
+	float angle = atan2f(-sdx, sdy);
+	if (angle < 0)
+		angle += TWO_PI;
+
+	if (nDirs >= 32)
+		return remap32[(int)(angle / (TWO_PI / 32.0f) + 0.5f) % 32];
+	if (nDirs >= 16)
+		return remap16[(int)(angle / (TWO_PI / 16.0f) + 0.5f) % 16];
+	if (nDirs >= 8)
+		return remap8[(int)(angle / (TWO_PI / 8.0f) + 0.5f) % 8];
+	if (nDirs >= 4)
+	{
+		// 4-direction files hold only the diagonals: SW, NW, NE, SE
+		return (int)((angle - TWO_PI / 8.0f) / (TWO_PI / 4.0f) + 4.5f) % 4;
+	}
+	return 0;
+}
+
+/*
  *	Draw all units in the world at their tile positions.
  */
 void D2ClientWorld::DrawUnits()
@@ -456,6 +599,8 @@ void D2ClientWorld::DrawUnits()
     }
 
     // Smooth interpolation toward actual position (lerp)
+    float prevDrawX = m_playerDrawX;
+    float prevDrawY = m_playerDrawY;
     float lerpSpeed = 0.15f;
     m_playerDrawX += (targetX - m_playerDrawX) * lerpSpeed;
     m_playerDrawY += (targetY - m_playerDrawY) * lerpSpeed;
@@ -483,6 +628,18 @@ void D2ClientWorld::DrawUnits()
     {
         if (info.dwUnitId == pPlayer->dwUnitId && info.renderObj != nullptr)
         {
+            // Face the direction of movement (screen-space delta of the
+            // interpolated position); keep the last facing when idle
+            float ddx = m_playerDrawX - prevDrawX;
+            float ddy = m_playerDrawY - prevDrawY;
+            float sdx = (ddx - ddy) * (float)HALF_W;
+            float sdy = (ddx + ddy) * (float)HALF_H;
+            if (sdx * sdx + sdy * sdy > 0.25f)
+            {
+                int nDirs = info.renderObj->GetTokenDirectionCount();
+                info.renderObj->SetAnimationDirection(MapScreenDirToDcc(sdx, sdy, nDirs));
+            }
+
             info.renderObj->SetDrawCoords((int)drawX, (int)drawY, 0, 0);
             info.renderObj->Draw();
             tokenFrames = info.renderObj->GetAnimFrameCount();
@@ -501,13 +658,145 @@ void D2ClientWorld::DrawUnits()
         s_loggedOnce = true;
     }
 
-    // Always draw player marker
-    float mx = drawX, my = drawY - 4.0f;
-    al_draw_filled_triangle(mx, my - 12, mx - 8, my, mx + 8, my,
-        al_map_rgba(220, 180, 50, 220));
-    al_draw_filled_triangle(mx, my + 12, mx - 8, my, mx + 8, my,
-        al_map_rgba(180, 140, 30, 220));
-    al_draw_circle(mx, my, 10.0f, al_map_rgba(255, 220, 80, 255), 1.5f);
+    // Fallback marker only when the token failed to render
+    if (!tokenDrawn)
+    {
+        float mx = drawX, my = drawY - 4.0f;
+        al_draw_filled_triangle(mx, my - 12, mx - 8, my, mx + 8, my,
+            al_map_rgba(220, 180, 50, 220));
+        al_draw_filled_triangle(mx, my + 12, mx - 8, my, mx + 8, my,
+            al_map_rgba(180, 140, 30, 220));
+        al_draw_circle(mx, my, 10.0f, al_map_rgba(255, 220, 80, 255), 1.5f);
+    }
+
+    // Draw monster/NPC units (S05) at their tile positions relative to the
+    // camera already centered on the player.
+    D2UnitStrc *monsters[64];
+    int nMonsters = gpGame->GetUnits().GetUnitsOfType(UNIT_MONSTER, monsters, 64);
+    for (int m = 0; m < nMonsters; m++)
+    {
+        D2UnitStrc *pMon = monsters[m];
+        EnsureUnitRender(pMon);
+
+        // Find this monster's render info (holds interpolation state).
+        UnitRenderInfo *ri = nullptr;
+        for (auto &info : m_unitRenders)
+        {
+            if (info.dwUnitId == pMon->dwUnitId && info.nUnitType == UNIT_MONSTER)
+            {
+                ri = &info;
+                break;
+            }
+        }
+
+        // S09: smooth interpolation. While walking, dead-reckon toward the
+        // server's target (from NPCMOVECOORD); otherwise sit at the
+        // authoritative position (set on NPCSTOP).
+        bool moving = (pMon->dwMode == MONMODE_WL || pMon->dwMode == MONMODE_RN);
+        float tgtX = moving ? (float)pMon->wTargetX : (float)pMon->wX;
+        float tgtY = moving ? (float)pMon->wTargetY : (float)pMon->wY;
+
+        float tileX = (float)pMon->wX, tileY = (float)pMon->wY;
+        if (ri != nullptr)
+        {
+            if (!ri->bDrawInit)
+            {
+                ri->fDrawTileX = (float)pMon->wX;
+                ri->fDrawTileY = (float)pMon->wY;
+                ri->bDrawInit = true;
+            }
+            float prevX = ri->fDrawTileX, prevY = ri->fDrawTileY;
+            ri->fDrawTileX += (tgtX - ri->fDrawTileX) * 0.12f;
+            ri->fDrawTileY += (tgtY - ri->fDrawTileY) * 0.12f;
+            if (fabsf(tgtX - ri->fDrawTileX) < 0.03f) ri->fDrawTileX = tgtX;
+            if (fabsf(tgtY - ri->fDrawTileY) < 0.03f) ri->fDrawTileY = tgtY;
+            tileX = ri->fDrawTileX;
+            tileY = ri->fDrawTileY;
+
+            // Face the movement direction (screen-space delta). Monster/NPC
+            // tokens often lack a COF, and the DCC decoder only yields
+            // direction 0 today (S03), so facing is stored but uses a fixed
+            // 8-direction remap rather than querying the COF direction count
+            // (which is the crashy path for COF-less monster tokens).
+            if (ri->renderObj != nullptr)
+            {
+                float ddx = ri->fDrawTileX - prevX;
+                float ddy = ri->fDrawTileY - prevY;
+                float sdx = (ddx - ddy) * (float)HALF_W;
+                float sdy = (ddx + ddy) * (float)HALF_H;
+                if (sdx * sdx + sdy * sdy > 0.25f)
+                    ri->renderObj->SetAnimationDirection(MapScreenDirToDcc(sdx, sdy, 8));
+            }
+        }
+
+        float msx, msy;
+        TileToScreenF(tileX, tileY, msx, msy);
+        float mDrawX = msx + HALF_W;
+        float mDrawY = msy + HALF_H;
+
+        // Cull off-screen units.
+        if (mDrawX < -128 || mDrawX > SCREEN_W + 128 ||
+            mDrawY < -256 || mDrawY > SCREEN_H + 128)
+            continue;
+
+        bool isHovered = (pMon->dwUnitId == m_hoveredUnitId);
+        bool isSelected = (pMon->dwUnitId == m_selectedUnitId);
+
+        // Selection/hover ring at the unit's feet (drawn under the sprite).
+        if (isHovered || isSelected)
+        {
+            ALLEGRO_COLOR ring = isSelected ? al_map_rgba(255, 230, 120, 230)
+                                            : al_map_rgba(200, 200, 200, 180);
+            al_draw_ellipse(mDrawX, mDrawY, 26.0f, 13.0f, ring, 2.0f);
+        }
+
+        bool monDrawn = false;
+        if (ri != nullptr && ri->renderObj != nullptr)
+        {
+            ri->renderObj->SetDrawCoords((int)mDrawX, (int)mDrawY, 0, 0);
+            ri->renderObj->Draw();
+            monDrawn = (ri->renderObj->GetAnimFrameCount() > 0);
+        }
+
+        // Fallback marker (blue) when the NPC token failed to render.
+        if (!monDrawn)
+        {
+            al_draw_filled_circle(mDrawX, mDrawY - 6, 6.0f, al_map_rgba(80, 140, 220, 220));
+            al_draw_circle(mDrawX, mDrawY - 6, 7.0f, al_map_rgba(160, 200, 255, 255), 1.5f);
+        }
+
+        // Name label above the hovered/selected NPC.
+        if ((isHovered || isSelected) && m_hoverText != nullptr)
+        {
+            const char *name = D2_GetTownNPCName((WORD)pMon->dwClassId);
+            if (name != nullptr)
+            {
+                char16_t wide[64];
+                int wi = 0;
+                for (; name[wi] != '\0' && wi < 63; wi++)
+                    wide[wi] = (char16_t)(unsigned char)name[wi];
+                wide[wi] = 0;
+                m_hoverText->SetText(wide);
+                m_hoverText->SetDrawCoords((int)(mDrawX - 40), (int)(mDrawY - 110), 0, 0);
+                m_hoverText->Draw();
+            }
+        }
+    }
+
+    // Transient interaction message (e.g. "Talking to Warriv"), centered near
+    // the top of the play area.
+    if (m_interactText != nullptr && m_interactMsg[0] != '\0' &&
+        al_get_time() < m_interactMsgUntil)
+    {
+        char16_t wide[64];
+        int wi = 0;
+        for (; m_interactMsg[wi] != '\0' && wi < 63; wi++)
+            wide[wi] = (char16_t)(unsigned char)m_interactMsg[wi];
+        wide[wi] = 0;
+        m_interactText->SetText(wide);
+        m_interactText->SetDrawCoords(SCREEN_W / 2 - 100, 60, 0, 0);
+        m_interactText->Draw();
+    }
 
     // Store token debug info for the debug overlay
     m_tokenDebugFrames = tokenFrames;
@@ -687,10 +976,10 @@ void D2ClientWorld::Draw()
             if (pl == nullptr)
                 snprintf(dbg, sizeof(dbg), "%s player=NULL id=%d", m_statusText, (int)gpGame->GetLocalPlayerId());
             else
-                snprintf(dbg, sizeof(dbg), "%s @%d,%d tgt=%d,%d mode=%d tok=%d",
+                snprintf(dbg, sizeof(dbg), "%s @%d,%d tgt=%d,%d mode=%d tok=%d sel=%u",
                     m_statusText, (int)pl->wX, (int)pl->wY,
                     (int)pl->wTargetX, (int)pl->wTargetY, (int)pl->dwMode,
-                    m_tokenDebugFrames);
+                    m_tokenDebugFrames, m_selectedUnitId);
         }
         char16_t wideStatus[256];
         for (int i = 0; i < 256; i++)

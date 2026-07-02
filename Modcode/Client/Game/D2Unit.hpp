@@ -58,6 +58,13 @@ struct D2UnitStrc
     DWORD dwLevel;      // Character/monster level
     DWORD dwExp;        // Experience points
 
+    // Core attributes (from the .d2s save for players; slice S07)
+    WORD nStrength;
+    WORD nDexterity;
+    WORD nVitality;
+    WORD nEnergy;
+    DWORD dwGold;
+
     // From Ghidra: GetUnitLightRadius, GetMonsterLightRadius
     BYTE nLightRadius;
 
@@ -98,5 +105,7 @@ public:
     void RemoveUnit(D2UnitType nType, DWORD dwUnitId);
     D2UnitStrc *FindUnit(D2UnitType nType, DWORD dwUnitId);
     D2UnitStrc *GetPlayerUnit();
+    // Collect up to maxOut units of a type into out[]; returns the count written.
+    int GetUnitsOfType(D2UnitType nType, D2UnitStrc **out, int maxOut);
     void Clear();
 };

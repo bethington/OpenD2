@@ -1,6 +1,8 @@
 #pragma once
 #include "D2Server.hpp"
 #include "../Client/Game/D2Unit.hpp"
+#include "D2ServerCollision.hpp"
+#include "D2ServerEventQueue.hpp"
 
 /*
  *	Server-side game state manager.
@@ -25,6 +27,43 @@ private:
 
 	// Local player info (from save data)
 	DWORD m_dwLocalPlayerId;
+
+	// Level geometry / collision (S04)
+	int m_nCurrentLevel;
+	D2ServerCollision m_collision;
+
+	// Local player path (tile steps toward the movement target). S04 keeps a
+	// single path for the local player; monsters get their own in S10.
+	static const int MAX_PATH_STEPS = 128;
+	D2PathStep m_playerPath[MAX_PATH_STEPS];
+	int m_playerPathLen;
+	int m_playerPathIndex;
+
+	// Town NPCs (S05). Spawned on init; ASSIGNNPC packets are sent from a
+	// scheduled event (S08) once the client is ready (a few ticks in), since
+	// the local client game is created after the server's first frames.
+	static const int MAX_NPCS = 16;
+	DWORD m_npcIds[MAX_NPCS];
+	int m_numNPCs;
+
+	// Per-monster A* path (S10): chase/wander follow a collision-aware path so
+	// they route around town obstacles. Indexed by the m_npcIds slot.
+	static const int MAX_MON_PATH = 64;
+	D2PathStep m_monPath[MAX_NPCS][MAX_MON_PATH];
+	BYTE m_monPathLen[MAX_NPCS];
+	BYTE m_monPathIdx[MAX_NPCS];
+	int GetNPCSlot(DWORD dwUnitId);
+
+	// Timed event queue (S08) — substrate for AI/skills/spawns/quests.
+	D2ServerEventQueue m_events;
+
+	// Server RNG (S09) for idle wander target selection.
+	DWORD m_rngState;
+	DWORD ServerRand();
+
+	// Combat (S11): the hostile the local player is attacking, + attack cadence.
+	DWORD m_dwPlayerAttackTarget;
+	int m_nPlayerAttackCooldown;
 
 public:
 	D2ServerGame();
@@ -58,6 +97,32 @@ private:
 	// Per-unit-type update functions (to be expanded in later slices)
 	void UpdatePlayers();
 	void UpdateMonsters();
+
+	// Begin walking/running the local player to a target tile using A*.
+	void StartPlayerPath(D2UnitStrc *pPlayer, WORD wTargetX, WORD wTargetY, bool bRunning);
+
+	// S05: spawn the Act 1 town NPCs and (once the client is ready) tell the
+	// client about them via ASSIGNNPC.
+	void SpawnTownNPCs();
+	void SendNPCAssignments();
+
+	// S08: dispatch a due scheduled event; MonsterThink is the recurring
+	// per-monster AI tick (a stub that reschedules itself until S10 fills it).
+	void DispatchEvent(const D2ServerEvent &evt);
+	void MonsterThink(DWORD dwUnitId);
+
+	// S09: server-authoritative monster movement. StartMonsterMove sends
+	// NPCMOVECOORD; StopMonster sends NPCSTOP.
+	void StartMonsterMove(D2UnitStrc *pMon, WORD wTargetX, WORD wTargetY);
+	void StopMonster(D2UnitStrc *pMon);
+
+	// Combat (S11): resolve one melee attack (to-hit + damage + death); process
+	// the player's current attack target each tick; sync player life; kill a
+	// unit and grant XP.
+	void ResolveAttack(D2UnitStrc *pAttacker, D2UnitStrc *pDefender, bool bAttackerIsPlayer);
+	void UpdateCombat();
+	void SendPlayerLife(D2UnitStrc *pPlayer);
+	void KillMonster(D2UnitStrc *pMon);
 };
 
 // Global server game instance (nullptr when not in a game)

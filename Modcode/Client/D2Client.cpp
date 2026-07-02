@@ -10,6 +10,7 @@
 #include "Game/D2Game.hpp"
 #include "Game/D2World.hpp"
 #include "Game/D2Input.hpp"
+#include "../../Shared/D2TownNPCs.hpp"
 #ifdef _DEBUG
 #include "D2ClientDebug.hpp"
 #endif
@@ -319,23 +320,60 @@ static void D2Client_HandleInput()
 		}
 	}
 
-	// Handle worldspace clicking (S02: click-to-move)
+	// Per-frame hover highlight for units under the cursor (S06)
+	if (cl.gamestate == GS_INGAME && gpWorld != nullptr && gpWorld->IsLoaded())
+	{
+		gpWorld->UpdateHover((float)cl.dwMouseX, (float)cl.dwMouseY);
+	}
+
+	// Handle worldspace clicking (S02: click-to-move, S06: click NPC to interact)
 	if (cl.gamestate == GS_INGAME && cl.bMouseClicked && gpWorld != nullptr && gpWorld->IsLoaded())
 	{
-		// Convert screen mouse position to tile coordinates
-		int tileX, tileY;
-		gpWorld->ScreenToTile((float)cl.dwMouseX, (float)cl.dwMouseY, tileX, tileY);
+		D2UnitStrc *pNPC = gpWorld->PickUnit((float)cl.dwMouseX, (float)cl.dwMouseY);
+		if (pNPC != nullptr)
+		{
+			// Clicked an NPC: select it, approach it, and interact.
+			gpWorld->SetSelectedUnit(pNPC->dwUnitId);
 
-		// Send walk command to the server
-		D2Packet packet;
-		memset(&packet, 0, sizeof(packet));
-		packet.nPacketType = D2CPACKET_WALKCOORD;
+			// Walk toward the NPC's tile (pathfinding stops adjacent).
+			D2Packet walk;
+			memset(&walk, 0, sizeof(walk));
+			walk.nPacketType = D2CPACKET_WALKCOORD;
+			BYTE *wd = (BYTE *)&walk;
+			*(WORD *)(wd + 1) = pNPC->wX;
+			*(WORD *)(wd + 3) = pNPC->wY;
+			engine->NET_SendClientPacket(&walk);
 
-		BYTE *data = (BYTE *)&packet;
-		*(WORD *)(data + 1) = (WORD)tileX;
-		*(WORD *)(data + 3) = (WORD)tileY;
+			// Tell the server we want to interact with this actor.
+			D2Packet inter;
+			memset(&inter, 0, sizeof(inter));
+			inter.nPacketType = D2CPACKET_INTERACT;
+			BYTE *id = (BYTE *)&inter;
+			*(DWORD *)(id + 1) = (DWORD)pNPC->nUnitType;
+			*(DWORD *)(id + 5) = pNPC->dwUnitId;
+			engine->NET_SendClientPacket(&inter);
 
-		engine->NET_SendClientPacket(&packet);
+			// The "Talking to <name>" status is set when the server's NPCINFO
+			// ack arrives (ProcessNPCInfo), so seeing it confirms the round-trip.
+		}
+		else
+		{
+			// Clicked the ground: walk there.
+			gpWorld->SetSelectedUnit(0);
+
+			int tileX, tileY;
+			gpWorld->ScreenToTile((float)cl.dwMouseX, (float)cl.dwMouseY, tileX, tileY);
+
+			D2Packet packet;
+			memset(&packet, 0, sizeof(packet));
+			packet.nPacketType = D2CPACKET_WALKCOORD;
+
+			BYTE *data = (BYTE *)&packet;
+			*(WORD *)(data + 1) = (WORD)tileX;
+			*(WORD *)(data + 3) = (WORD)tileY;
+
+			engine->NET_SendClientPacket(&packet);
+		}
 	}
 }
 
@@ -376,6 +414,88 @@ static int D2Client_GetStartingTownLevel(BYTE *pOutDifficulty = nullptr, BYTE *p
 		*pOutAct = nAct;
 
 	return townLevels[nAct];
+}
+
+/*
+ *	S07: read a parsed character stat (ids 0-15) from the loaded save.
+ */
+static DWORD D2Client_GetSaveStat(WORD statId)
+{
+	D2SaveExtendedData &ext = cl.currentSave.extended;
+	for (int i = 0; i < ext.nStatCount; i++)
+	{
+		if (ext.stats[i].nStatId == statId)
+			return ext.stats[i].dwValue;
+	}
+	return 0;
+}
+
+// Character stat ids in the .d2s stat block.
+enum
+{
+	D2SAVESTAT_STRENGTH = 0,
+	D2SAVESTAT_ENERGY = 1,
+	D2SAVESTAT_DEXTERITY = 2,
+	D2SAVESTAT_VITALITY = 3,
+	D2SAVESTAT_HITPOINTS = 6,
+	D2SAVESTAT_MAXHP = 7,
+	D2SAVESTAT_MANA = 8,
+	D2SAVESTAT_MAXMANA = 9,
+	D2SAVESTAT_STAMINA = 10,
+	D2SAVESTAT_MAXSTAMINA = 11,
+	D2SAVESTAT_LEVEL = 12,
+	D2SAVESTAT_EXPERIENCE = 13,
+	D2SAVESTAT_GOLD = 14,
+};
+
+/*
+ *	S07: fill a player unit's stats from the loaded save, and sync them to the
+ *	authoritative server unit via D2CPACKET_SETCHARSTATS. HP/mana/stamina are
+ *	stored <<8 (fixed point) in both the save and the unit.
+ */
+static void D2Client_ApplySaveStatsToPlayer(D2UnitStrc *pPlayer)
+{
+	if (pPlayer == nullptr)
+		return;
+
+	pPlayer->nStrength = (WORD)D2Client_GetSaveStat(D2SAVESTAT_STRENGTH);
+	pPlayer->nEnergy = (WORD)D2Client_GetSaveStat(D2SAVESTAT_ENERGY);
+	pPlayer->nDexterity = (WORD)D2Client_GetSaveStat(D2SAVESTAT_DEXTERITY);
+	pPlayer->nVitality = (WORD)D2Client_GetSaveStat(D2SAVESTAT_VITALITY);
+	pPlayer->dwHP = D2Client_GetSaveStat(D2SAVESTAT_HITPOINTS);
+	pPlayer->dwHPMax = D2Client_GetSaveStat(D2SAVESTAT_MAXHP);
+	pPlayer->dwMana = D2Client_GetSaveStat(D2SAVESTAT_MANA);
+	pPlayer->dwManaMax = D2Client_GetSaveStat(D2SAVESTAT_MAXMANA);
+	pPlayer->dwStamina = D2Client_GetSaveStat(D2SAVESTAT_STAMINA);
+	pPlayer->dwStaminaMax = D2Client_GetSaveStat(D2SAVESTAT_MAXSTAMINA);
+	pPlayer->dwLevel = D2Client_GetSaveStat(D2SAVESTAT_LEVEL);
+	pPlayer->dwExp = D2Client_GetSaveStat(D2SAVESTAT_EXPERIENCE);
+	pPlayer->dwGold = D2Client_GetSaveStat(D2SAVESTAT_GOLD);
+
+	D2Packet sp;
+	memset(&sp, 0, sizeof(sp));
+	sp.nPacketType = D2CPACKET_SETCHARSTATS;
+	BYTE *d = (BYTE *)&sp;
+	*(WORD *)(d + 1) = pPlayer->nStrength;
+	*(WORD *)(d + 3) = pPlayer->nDexterity;
+	*(WORD *)(d + 5) = pPlayer->nVitality;
+	*(WORD *)(d + 7) = pPlayer->nEnergy;
+	*(DWORD *)(d + 9) = pPlayer->dwHP;
+	*(DWORD *)(d + 13) = pPlayer->dwHPMax;
+	*(DWORD *)(d + 17) = pPlayer->dwMana;
+	*(DWORD *)(d + 21) = pPlayer->dwManaMax;
+	*(DWORD *)(d + 25) = pPlayer->dwStamina;
+	*(DWORD *)(d + 29) = pPlayer->dwStaminaMax;
+	*(WORD *)(d + 33) = (WORD)pPlayer->dwLevel;
+	*(DWORD *)(d + 35) = pPlayer->dwExp;
+	*(DWORD *)(d + 39) = pPlayer->dwGold;
+	engine->NET_SendClientPacket(&sp);
+
+	D2LOG(D2LogCat::General,
+		"Player stats from save: Lv%d STR%d DEX%d VIT%d ENE%d HP%d/%d gold=%d",
+		(int)pPlayer->dwLevel, (int)pPlayer->nStrength, (int)pPlayer->nDexterity,
+		(int)pPlayer->nVitality, (int)pPlayer->nEnergy,
+		(int)(pPlayer->dwHP >> 8), (int)(pPlayer->dwHPMax >> 8), (int)pPlayer->dwGold);
 }
 
 /*
@@ -489,6 +609,9 @@ static void D2Client_LoadData()
 					cl.currentSave.header.szCharacterName,
 					spawnX, spawnY);
 				D2LOG(D2LogCat::General, "Player spawned at (%d,%d) class=%d", (int)spawnX, (int)spawnY, (int)saveClass);
+
+				// S07: populate the unit's stats from the save + sync to server.
+				D2Client_ApplySaveStatsToPlayer(pPlayer);
 
 				gpGame->Initialize(1, nSaveAct, (WORD)nTownLevel,
 								   cl.currentSave.header.dwSeed,
@@ -738,6 +861,9 @@ static bool D2Client_HandlePacket(D2Packet *pPacket)
 		break;
 	case D2SPACKET_ASSIGNNPC:
 		ClientPacket::ProcessAssignNPC(pPacket);
+		break;
+	case D2SPACKET_NPCINFO:
+		ClientPacket::ProcessNPCInfo(pPacket);
 		break;
 	case D2SPACKET_REMOVEOBJECT:
 		ClientPacket::ProcessRemoveObject(pPacket);

@@ -1,6 +1,15 @@
 #include "D2Client.hpp"
 #include "UI/Menus/LoadError.hpp"
 #include "Game/D2Game.hpp"
+#include "Game/D2World.hpp"
+#include "../../Shared/D2TownNPCs.hpp"
+#include "../../Shared/D2DebugLog.hpp"
+
+// Town uses its own idle/walk animation modes (TN/TW vs NU/WL)
+static bool Client_InTown()
+{
+	return gpWorld != nullptr && D2_IsTownLevel(gpWorld->GetLevelId());
+}
 
 /*
  *	This file is responsible for handling all of the behavior in response to a received packet.
@@ -332,6 +341,34 @@ namespace ClientPacket
 	}
 
 	/*
+	 *	D2SPACKET_NPCINFO (0x27)
+	 *	Server acknowledges an interaction with an NPC. For S06 this confirms the
+	 *	interaction round-trip and shows the "Talking to <name>" status; dialog
+	 *	trees / vendor windows arrive in later slices.
+	 */
+	void ProcessNPCInfo(D2Packet *pPacket)
+	{
+		if (gpGame == nullptr || gpWorld == nullptr)
+		{
+			return;
+		}
+
+		BYTE *data = (BYTE *)pPacket;
+		BYTE nUnitType = *(data + 1);
+		DWORD dwUnitId = *(DWORD *)(data + 2);
+
+		D2UnitStrc *pUnit = gpGame->GetUnits().FindUnit((D2UnitType)nUnitType, dwUnitId);
+		const char *name = (pUnit != nullptr) ? D2_GetTownNPCName((WORD)pUnit->dwClassId) : nullptr;
+
+		char msg[64];
+		snprintf(msg, sizeof(msg), "Talking to %s", name != nullptr ? name : "NPC");
+		gpWorld->SetInteractMessage(msg);
+
+		D2LOG(D2LogCat::General, "NPCINFO ack: interacting with unit id=%u (%s)",
+			dwUnitId, name != nullptr ? name : "?");
+	}
+
+	/*
 	 *	D2SPACKET_REMOVEOBJECT (0x0A)
 	 *	Server removes an entity from the world.
 	 */
@@ -368,16 +405,19 @@ namespace ClientPacket
 		DWORD dwUnitId = *(DWORD *)(data + 2);
 		WORD wX = *(WORD *)(data + 7);
 		WORD wY = *(WORD *)(data + 9);
-		BYTE nLife = *(data + 12);
 
 		D2UnitStrc *pUnit = gpGame->GetUnits().FindUnit((D2UnitType)nUnitType, dwUnitId);
 		if (pUnit != nullptr)
 		{
 			pUnit->wX = wX;
 			pUnit->wY = wY;
-			pUnit->dwHP = nLife;
 			pUnit->wTargetX = wX;
 			pUnit->wTargetY = wY;
+			// NOTE: the PLAYERSTOP "life" byte is a lossy legacy field (a BYTE
+			// can't hold real HP); life is authoritative via LIFEMANA (0x95) /
+			// SETCHARSTATS, so we must NOT overwrite dwHP from it here.
+			if (nUnitType == UNIT_PLAYER)
+				pUnit->dwMode = Client_InTown() ? PLRMODE_TN : PLRMODE_NU;
 		}
 	}
 
@@ -408,7 +448,10 @@ namespace ClientPacket
 			pUnit->wY = wCurrentY;
 			pUnit->wTargetX = wTargetX;
 			pUnit->wTargetY = wTargetY;
-			pUnit->dwMode = (nMoveType == 0x17) ? PLRMODE_RN : PLRMODE_WL;
+			if (nMoveType == 0x17)
+				pUnit->dwMode = PLRMODE_RN;
+			else
+				pUnit->dwMode = Client_InTown() ? PLRMODE_TW : PLRMODE_WL;
 		}
 	}
 
@@ -526,9 +569,11 @@ namespace ClientPacket
 		D2UnitStrc *pPlayer = gpGame->GetLocalPlayer();
 		if (pPlayer != nullptr)
 		{
-			pPlayer->dwHP = wLife;
-			pPlayer->dwMana = wMana;
-			pPlayer->dwStamina = wStamina;
+			// LIFEMANA carries display values; the unit stores life/mana/stamina
+			// as <<8 fixed point (S07/S11), so shift back in.
+			pPlayer->dwHP = (DWORD)wLife << 8;
+			pPlayer->dwMana = (DWORD)wMana << 8;
+			pPlayer->dwStamina = (DWORD)wStamina << 8;
 			pPlayer->wX = wX;
 			pPlayer->wY = wY;
 		}

@@ -429,6 +429,15 @@ enum D2ObjectMode
 // max(MONMODE_MAX, PLRMODE_MAX, OBJMODE_MAX)
 #define XXXMODE_MAX PLRMODE_MAX
 
+// Town level IDs (levels.txt): Act 1-5 towns. Towns use TN/TW animation modes
+// and disallow combat. Data-driven check can replace this when levels.txt town
+// column is parsed.
+inline bool D2_IsTownLevel(int nLevelId)
+{
+	return nLevelId == 1 || nLevelId == 40 || nLevelId == 75 ||
+		   nLevelId == 103 || nLevelId == 109;
+}
+
 typedef void (*AnimKeyframeCallback)(anim_handle anim, int nExtraInt);
 
 //////////////////////////////////////////////////
@@ -583,6 +592,9 @@ struct DT1BlockInfo
 	long rarity;
 	long sizeX;
 	long sizeY;
+	// 5x5 subtile collision flags (canonical order, index 12 = center).
+	// Bit 0x01 = block walk. Used by server-side collision (S04).
+	BYTE subtileFlags[25];
 };
 
 /*
@@ -832,6 +844,9 @@ public:
 
 	// Debug/diagnostic
 	virtual int GetAnimFrameCount() = 0;
+
+	// Number of directions in the current token mode's COF (1 for non-tokens)
+	virtual int GetTokenDirectionCount() = 0;
 };
 
 //////////////////////////////////////////////////

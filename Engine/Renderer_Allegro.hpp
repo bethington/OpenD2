@@ -55,6 +55,42 @@ private:
 	bool m_tokenDirty; // needs to reload DCCs when settings change
 	void LoadTokenLayers();
 
+	// Composited token animations cached per (mode, direction) so turning
+	// while walking doesn't re-decode DCCs. Flushed when appearance
+	// (armor/hitclass) changes or the cache fills up.
+	struct TokenAnimCache
+	{
+		int mode;
+		int direction;
+		ALLEGRO_BITMAP **frames;
+		int *offsetX;
+		int *offsetY;
+		int frameCount;
+		float framerate;
+		int w, h;
+	};
+	static const int MAX_TOKEN_CACHE = 64; // e.g. 4 modes x 16 directions
+	TokenAnimCache m_tokenCache[MAX_TOKEN_CACHE];
+	int m_tokenCacheCount;
+	int m_lastLoadedMode;   // mode of the currently attached frames (-1 = none)
+	bool m_animFromCache;   // m_animFrames/offsets point into m_tokenCache
+	TokenAnimCache *FindTokenCache(int mode, int direction);
+	// Decode+composite into a new cache entry. decodeDir is the DCC direction
+	// actually decoded; the entry is keyed by the logical m_tokenDirection so
+	// the cache still works when we fall back to direction 0.
+	TokenAnimCache *DecodeTokenAnimation(int decodeDir);
+	void FreeTokenCache();
+	void DetachAnimPointers(); // release m_animFrames/offsets respecting ownership
+
+	// Animation timing + callbacks (shared by RT_ANIMATION and RT_TOKEN)
+	static const int MAX_FINISH_CALLBACKS = 4;
+	static const int MAX_FRAME_CALLBACKS = 8;
+	struct { AnimationFinishCallback callback; void *extraData; } m_finishCallbacks[MAX_FINISH_CALLBACKS];
+	int m_finishCallbackCount;
+	struct { AnimationFrameCallback callback; void *extraData; int32_t frame; } m_frameCallbacks[MAX_FRAME_CALLBACKS];
+	int m_frameCallbackCount;
+	void AdvanceAnimation();
+
 	// Shared properties
 	float m_colorR, m_colorG, m_colorB, m_colorA;
 	int m_drawMode;
@@ -91,6 +127,7 @@ public:
 	virtual void SetTokenArmorLevel(int component, const char *armorLevel) override;
 	virtual void SetTokenHitClass(int hitclass) override;
 	virtual int GetAnimFrameCount() override { return m_animFrameCount; }
+	virtual int GetTokenDirectionCount() override;
 };
 
 /*

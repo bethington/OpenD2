@@ -95,6 +95,8 @@ namespace DT1
 		info->rarity = block->rarity;
 		info->sizeX = block->sizeX;
 		info->sizeY = block->sizeY;
+		for (int i = 0; i < 25; i++)
+			info->subtileFlags[i] = block->subtileFlags[i];
 		return true;
 	}
 }

@@ -67,6 +67,14 @@ namespace Window
 			return;
 		}
 
+		// Pin the window to the primary monitor. Allegro's default placement
+		// can land on (or off) a secondary monitor on multi-monitor layouts
+		// with negative desktop coordinates, leaving the window invisible.
+		if (pConfig->bWindowed)
+		{
+			al_set_window_position(gpDisplay, 80, 80);
+		}
+
 		al_set_window_title(gpDisplay, "Diablo II (OpenD2)");
 
 		// Create event queue and register sources
