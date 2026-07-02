@@ -1,4 +1,5 @@
 #include "D2Shared.hpp"
+#include "D2Seed.hpp"
 #include <cstdio>
 #include <cstdarg>
 #include <string>
@@ -583,14 +584,17 @@ namespace D2Lib
 	/*
 	*	Generates a random number, given a seed.
 	*	The seed is regenerated in the process.
+	*	Faithful to D2Common SEED_GetRandomNumber (PD2-S12): the new 64-bit seed
+	*	is low32(seed)*0x6AC690C5 + high32(seed); the low dword is returned. See
+	*	Shared/D2Seed.hpp and Tools/d2conform (proven bit-exact vs the binary).
 	*	@author	eezstreet
 	*/
 	DWORD srand(D2Seed* pSeed)
 	{
-		QWORD mul = (pSeed->dwHiSeed + D2SEED_MAGIC) * pSeed->dwLoSeed;
-		pSeed->dwHiSeed = HIDWORD(mul);
-		pSeed->dwLoSeed = LODWORD(mul);
-		return pSeed->dwLoSeed;
+		uint32_t lo = pSeed->dwLoSeed, hi = pSeed->dwHiSeed;
+		uint32_t ret = D2Seed_Advance(lo, hi);
+		pSeed->dwLoSeed = lo; pSeed->dwHiSeed = hi;
+		return ret;
 	}
 
 	/*
@@ -610,7 +614,12 @@ namespace D2Lib
 	*/
 	DWORD smrand(D2Seed* pSeed, DWORD dwMax)
 	{
-		return srand(pSeed) % dwMax;
+		// Faithful to SEED_GetRandomNumberAlt: max<=0 -> 0 (no advance), power-of-
+		// two fast mask, else modulo. Matches the binary incl. the max==0 guard.
+		uint32_t lo = pSeed->dwLoSeed, hi = pSeed->dwHiSeed;
+		uint32_t ret = D2Seed_Random(lo, hi, dwMax);
+		pSeed->dwLoSeed = lo; pSeed->dwHiSeed = hi;
+		return ret;
 	}
 
 	/*
@@ -629,7 +638,13 @@ namespace D2Lib
 	*/
 	DWORD srrand(D2Seed* pSeed, DWORD dwMin, DWORD dwMax)
 	{
-		return smrand(pSeed, dwMax - dwMin) + dwMin;
+		// Faithful to SEED_GetRandomInRange: INCLUSIVE [min,max] (range = max-min+1,
+		// not max-min), signed bounds, returns min on inverted/overflowing range.
+		// The original treats the bounds as signed; forward as such.
+		uint32_t lo = pSeed->dwLoSeed, hi = pSeed->dwHiSeed;
+		int32_t ret = D2Seed_RandomInRange(lo, hi, (int32_t)dwMin, (int32_t)dwMax);
+		pSeed->dwLoSeed = lo; pSeed->dwHiSeed = hi;
+		return (DWORD)ret;
 	}
 
 	/*

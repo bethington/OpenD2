@@ -256,4 +256,22 @@ if(BUILD_TOOLS)
 		target_include_directories(dc6_to_png PRIVATE ${ALLEGRO5_INCLUDE_DIR})
 		target_link_libraries(dc6_to_png ${ALLEGRO5_LIBRARIES})
 	endif()
+
+	# d2conform - emulation-based conformance harness (no engine/Allegro deps).
+	# Replays golden vectors minted from the original binaries against the
+	# shipping ports in Shared/ (e.g. D2Seed.hpp) and asserts a bit-exact match.
+	message(STATUS "Including d2conform.exe")
+
+	add_executable(d2conform Tools/d2conform/d2conform.cpp)
+	set_target_properties(d2conform PROPERTIES OUTPUT_NAME d2conform)
+	set_target_properties(d2conform PROPERTIES LINKER_LANGUAGE CXX)
+	target_include_directories(d2conform PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Shared")
+	# Point the harness at the committed vectors regardless of run CWD.
+	target_compile_definitions(d2conform PRIVATE
+		_CRT_SECURE_NO_WARNINGS
+		D2CONFORM_VECTOR_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Tools/d2conform/vectors")
+
+	if(WIN32)
+		set_target_properties(d2conform PROPERTIES LINK_FLAGS /SUBSYSTEM:CONSOLE)
+	endif()
 endif()
