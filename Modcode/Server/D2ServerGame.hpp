@@ -61,6 +61,10 @@ private:
 	DWORD m_rngState;
 	DWORD ServerRand();
 
+	// Combat (S11): the hostile the local player is attacking, + attack cadence.
+	DWORD m_dwPlayerAttackTarget;
+	int m_nPlayerAttackCooldown;
+
 public:
 	D2ServerGame();
 	~D2ServerGame();
@@ -111,6 +115,14 @@ private:
 	// NPCMOVECOORD; StopMonster sends NPCSTOP.
 	void StartMonsterMove(D2UnitStrc *pMon, WORD wTargetX, WORD wTargetY);
 	void StopMonster(D2UnitStrc *pMon);
+
+	// Combat (S11): resolve one melee attack (to-hit + damage + death); process
+	// the player's current attack target each tick; sync player life; kill a
+	// unit and grant XP.
+	void ResolveAttack(D2UnitStrc *pAttacker, D2UnitStrc *pDefender, bool bAttackerIsPlayer);
+	void UpdateCombat();
+	void SendPlayerLife(D2UnitStrc *pPlayer);
+	void KillMonster(D2UnitStrc *pMon);
 };
 
 // Global server game instance (nullptr when not in a game)

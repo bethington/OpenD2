@@ -405,16 +405,17 @@ namespace ClientPacket
 		DWORD dwUnitId = *(DWORD *)(data + 2);
 		WORD wX = *(WORD *)(data + 7);
 		WORD wY = *(WORD *)(data + 9);
-		BYTE nLife = *(data + 12);
 
 		D2UnitStrc *pUnit = gpGame->GetUnits().FindUnit((D2UnitType)nUnitType, dwUnitId);
 		if (pUnit != nullptr)
 		{
 			pUnit->wX = wX;
 			pUnit->wY = wY;
-			pUnit->dwHP = nLife;
 			pUnit->wTargetX = wX;
 			pUnit->wTargetY = wY;
+			// NOTE: the PLAYERSTOP "life" byte is a lossy legacy field (a BYTE
+			// can't hold real HP); life is authoritative via LIFEMANA (0x95) /
+			// SETCHARSTATS, so we must NOT overwrite dwHP from it here.
 			if (nUnitType == UNIT_PLAYER)
 				pUnit->dwMode = Client_InTown() ? PLRMODE_TN : PLRMODE_NU;
 		}
@@ -568,9 +569,11 @@ namespace ClientPacket
 		D2UnitStrc *pPlayer = gpGame->GetLocalPlayer();
 		if (pPlayer != nullptr)
 		{
-			pPlayer->dwHP = wLife;
-			pPlayer->dwMana = wMana;
-			pPlayer->dwStamina = wStamina;
+			// LIFEMANA carries display values; the unit stores life/mana/stamina
+			// as <<8 fixed point (S07/S11), so shift back in.
+			pPlayer->dwHP = (DWORD)wLife << 8;
+			pPlayer->dwMana = (DWORD)wMana << 8;
+			pPlayer->dwStamina = (DWORD)wStamina << 8;
 			pPlayer->wX = wX;
 			pPlayer->wY = wY;
 		}

@@ -252,12 +252,33 @@ path through walls; it renders as the red Fallen sprite next to the player.
   `MONSTER_ProcessUnitTargetDistance` (0x6fc36970), `FindValidTargetUnit`,
   `MONSTER_ProcessAIState` (0x6fc3e640).
 
-### S11 — Combat: attack, damage, death
-Basic melee attack both ways: hit chance (AR vs defense), damage roll, life,
-death mode + corpse. Experience and level-up.
-- Ghidra: D2Game combat resolution (`MONSTER_HandleCombatAction` 0x6fc479c0,
-  mode transitions `MONSTER_ExecuteMonsterModeTransition`), hit/damage formula
-  functions in D2Game SKILLS_/UNITS_ families.
+### S11 — Combat: attack, damage, death  ✅ DONE (2026-07-02)
+Melee combat both ways. Verified in-game: clicking the hostile Fallen attacks
+it (2 hits killed it; it vanishes), the Fallen attacks the player (HP 1307→1304
+in the HUD), and the character survives.
+- **D2 to-hit** (`CalcHitChance`, `D2ServerGame.cpp`): the canonical
+  `100·2·AR/(AR+DEF)·alvl/(alvl+dlvl)` clamped [5,95]. Verified extremes: the
+  level-94 Paladin (AR 1055 vs DEF 15) → 95% clamp; the Fallen (AR 80 vs DEF 52,
+  huge level gap) → 5% clamp.
+- **Attack flow**: `INTERACT` on a **hostile** monster sets the player's attack
+  target (vs the NPC talk path); `UpdateCombat` attacks on an 8-tick cadence
+  when adjacent (the S06 click-walk closes the gap, the S10 chase keeps it
+  there). Monsters attack via the S10 30% adjacent roll. `ResolveAttack` rolls
+  to-hit then applies damage; death → `KillMonster` (REMOVEOBJECT + placeholder
+  XP). Player life syncs via `LIFEMANA` (0x95).
+- **Fixed a real pre-existing bug:** `PLAYERSTOP`'s "life" is a lossy BYTE, and
+  the client set `dwHP = nLife` from it — so once the HUD read HP from the unit
+  (S07), stopping after a move clobbered 1304 HP to `1304 & 0xFF >> 8 = 0`.
+  Life is now authoritative via LIFEMANA/SETCHARSTATS; movement packets no
+  longer touch `dwHP`.
+- **Known follow-ups:** damage is a placeholder (weapon/`monstats` min-max +
+  str/ED is S13–S15); AR/DEF/HP for the Fallen are fixed (monstats data table);
+  no block/dodge/resistances yet; no attack/gethit/death **animations** (the
+  Fallen just vanishes — send A1/GH/DT modes for polish); player death is a
+  later slice; XP is a flat +5 (monstats XP award + level-up curve later).
+- Ghidra refs: `COMBAT_ProcessDamage` (0x6fcfe0c0, death is event-scheduled at
+  frame 74 — fits the S08 queue), `COMBAT_ExecuteWeaponCombatAction`
+  (0x6fcc2c40), `MONSTER_UpdateAI` attack transition.
 
 ### S12 — Life/mana/HUD wiring
 Real orbs, belt potion rows, death/respawn flow. The IngameMain panel exists;
