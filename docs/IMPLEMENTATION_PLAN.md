@@ -183,12 +183,23 @@ Lv94 HP1307/754 STR163 DEX211 VIT176 ENE15 gold=18364.
 
 ## Phase 2 — A living, dangerous world (S08–S12)
 
-### S08 — Server event queue
-D2's server is event-scheduled, not per-frame polled: timed events (AI ticks,
-skill sequences, spawns) in a priority queue drained by the 25 FPS loop. This
-is the substrate for AI, skills, and quests.
-- OpenD2: `Modcode/Server/D2ServerGame.cpp` tick loop.
-- Ghidra: D2Game `GAME_RescheduleMonsterAIEvent`, event/timer queue functions,
+### S08 — Server event queue  ✅ DONE (2026-07-02)  — starts Phase 2
+Timed events drained by the 25 FPS loop instead of per-frame polling.
+Verified: one-shot events fire on their tick and recurring events reschedule at
+a precise 10-tick cadence per unit.
+- New `Modcode/Server/D2ServerEventQueue.{hpp,cpp}`: bounded fixed-array queue
+  (no STL; ARM), `Schedule(fireTick,type,unitId,param)` + `PopDue(currentTick)`
+  (earliest-due linear scan). `D2ServerGame::Tick` drains all due events;
+  `DispatchEvent` routes by type.
+- Converted the ad-hoc `frame==25` NPC announce into a scheduled
+  `D2SEVT_ANNOUNCE_NPCS` event; each NPC gets a recurring `D2SEVT_MONSTER_THINK`
+  (staggered `30+i*3`, reschedules `+10`) — the AI heartbeat S10 fills in,
+  matching the original's ~10-tick AI cadence (`MONSTER_UpdateAI`).
+- **Known follow-ups:** linear-scan `PopDue` is O(N) — swap for a binary heap if
+  event counts grow (skills/missiles/quests). Player movement + NPC announce are
+  the only non-think users so far; migrate more per-frame work onto the queue as
+  slices land.
+- Ghidra refs: D2Game `GAME_RescheduleMonsterAIEvent`,
   `MONSTER_ScheduleSpawnEvents` (0x6fc57e20).
 
 ### S09 — Server-authoritative movement (comment-reserved)

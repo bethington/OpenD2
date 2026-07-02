@@ -23,8 +23,7 @@ D2ServerGame::D2ServerGame()
 	  m_nCurrentLevel(0),
 	  m_playerPathLen(0),
 	  m_playerPathIndex(0),
-	  m_numNPCs(0),
-	  m_bNPCsSent(false)
+	  m_numNPCs(0)
 {
 }
 
@@ -134,9 +133,14 @@ void D2ServerGame::InitFromSave(D2GameConfigStrc *pConfig, OpenD2ConfigStrc *pOp
 		// send ASSIGNPLAYER and the client workaround will be removed.
 	}
 
-	// Spawn the town NPCs (units only; ASSIGNNPC is sent from Tick once the
-	// client game exists).
+	// Spawn the town NPCs (units only). Announce them to the client from a
+	// scheduled event ~1s in (the local client game is created after the
+	// server's first frames). Give each NPC a recurring "think" event — the
+	// AI substrate S10 fills in — staggered so they don't all fire together.
 	SpawnTownNPCs();
+	m_events.Schedule(25, D2SEVT_ANNOUNCE_NPCS, 0, 0);
+	for (int i = 0; i < m_numNPCs; i++)
+		m_events.Schedule(30 + i * 3, D2SEVT_MONSTER_THINK, m_npcIds[i], 0);
 
 	m_bInitialized = true;
 
@@ -152,16 +156,50 @@ void D2ServerGame::Tick()
 {
 	m_dwFrameCount++;
 
-	// Announce town NPCs to the client once it has had time to create its
-	// in-game state (~1s after game start). Sent once.
-	if (!m_bNPCsSent && m_dwFrameCount >= 25)
+	// Drain all events due this tick (S08). Events may reschedule themselves.
+	D2ServerEvent evt;
+	while (m_events.PopDue(m_dwFrameCount, evt))
 	{
-		SendNPCAssignments();
-		m_bNPCsSent = true;
+		DispatchEvent(evt);
 	}
 
 	UpdatePlayers();
 	UpdateMonsters();
+}
+
+/*
+ *	Run one due scheduled event (S08).
+ */
+void D2ServerGame::DispatchEvent(const D2ServerEvent &evt)
+{
+	switch (evt.type)
+	{
+	case D2SEVT_ANNOUNCE_NPCS:
+		SendNPCAssignments();
+		break;
+	case D2SEVT_MONSTER_THINK:
+		MonsterThink(evt.unitId);
+		break;
+	default:
+		break;
+	}
+}
+
+/*
+ *	Recurring per-monster AI tick. A stub for now — S10 fills in target search
+ *	and probabilistic actions (per D2Game MONSTER_UpdateAI). It reschedules
+ *	itself ~10 ticks out, matching the original's AI event cadence, so the event
+ *	queue keeps a steady per-monster heartbeat that AI can hook into.
+ */
+void D2ServerGame::MonsterThink(DWORD dwUnitId)
+{
+	D2UnitStrc *pMon = m_units.FindUnit(UNIT_MONSTER, dwUnitId);
+	if (pMon == nullptr)
+		return; // unit gone — let the event lapse
+
+	// (S10) target search + action rolls go here.
+
+	m_events.Schedule(m_dwFrameCount + 10, D2SEVT_MONSTER_THINK, dwUnitId, 0);
 }
 
 /*

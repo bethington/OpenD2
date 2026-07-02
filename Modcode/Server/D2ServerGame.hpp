@@ -2,6 +2,7 @@
 #include "D2Server.hpp"
 #include "../Client/Game/D2Unit.hpp"
 #include "D2ServerCollision.hpp"
+#include "D2ServerEventQueue.hpp"
 
 /*
  *	Server-side game state manager.
@@ -38,13 +39,15 @@ private:
 	int m_playerPathLen;
 	int m_playerPathIndex;
 
-	// Town NPCs (S05). Spawned on init; ASSIGNNPC packets are sent once the
-	// client is ready (a few ticks in), since the local client game is created
-	// after the server's first frames.
+	// Town NPCs (S05). Spawned on init; ASSIGNNPC packets are sent from a
+	// scheduled event (S08) once the client is ready (a few ticks in), since
+	// the local client game is created after the server's first frames.
 	static const int MAX_NPCS = 16;
 	DWORD m_npcIds[MAX_NPCS];
 	int m_numNPCs;
-	bool m_bNPCsSent;
+
+	// Timed event queue (S08) — substrate for AI/skills/spawns/quests.
+	D2ServerEventQueue m_events;
 
 public:
 	D2ServerGame();
@@ -86,6 +89,11 @@ private:
 	// client about them via ASSIGNNPC.
 	void SpawnTownNPCs();
 	void SendNPCAssignments();
+
+	// S08: dispatch a due scheduled event; MonsterThink is the recurring
+	// per-monster AI tick (a stub that reschedules itself until S10 fills it).
+	void DispatchEvent(const D2ServerEvent &evt);
+	void MonsterThink(DWORD dwUnitId);
 };
 
 // Global server game instance (nullptr when not in a game)
