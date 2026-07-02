@@ -417,6 +417,88 @@ static int D2Client_GetStartingTownLevel(BYTE *pOutDifficulty = nullptr, BYTE *p
 }
 
 /*
+ *	S07: read a parsed character stat (ids 0-15) from the loaded save.
+ */
+static DWORD D2Client_GetSaveStat(WORD statId)
+{
+	D2SaveExtendedData &ext = cl.currentSave.extended;
+	for (int i = 0; i < ext.nStatCount; i++)
+	{
+		if (ext.stats[i].nStatId == statId)
+			return ext.stats[i].dwValue;
+	}
+	return 0;
+}
+
+// Character stat ids in the .d2s stat block.
+enum
+{
+	D2SAVESTAT_STRENGTH = 0,
+	D2SAVESTAT_ENERGY = 1,
+	D2SAVESTAT_DEXTERITY = 2,
+	D2SAVESTAT_VITALITY = 3,
+	D2SAVESTAT_HITPOINTS = 6,
+	D2SAVESTAT_MAXHP = 7,
+	D2SAVESTAT_MANA = 8,
+	D2SAVESTAT_MAXMANA = 9,
+	D2SAVESTAT_STAMINA = 10,
+	D2SAVESTAT_MAXSTAMINA = 11,
+	D2SAVESTAT_LEVEL = 12,
+	D2SAVESTAT_EXPERIENCE = 13,
+	D2SAVESTAT_GOLD = 14,
+};
+
+/*
+ *	S07: fill a player unit's stats from the loaded save, and sync them to the
+ *	authoritative server unit via D2CPACKET_SETCHARSTATS. HP/mana/stamina are
+ *	stored <<8 (fixed point) in both the save and the unit.
+ */
+static void D2Client_ApplySaveStatsToPlayer(D2UnitStrc *pPlayer)
+{
+	if (pPlayer == nullptr)
+		return;
+
+	pPlayer->nStrength = (WORD)D2Client_GetSaveStat(D2SAVESTAT_STRENGTH);
+	pPlayer->nEnergy = (WORD)D2Client_GetSaveStat(D2SAVESTAT_ENERGY);
+	pPlayer->nDexterity = (WORD)D2Client_GetSaveStat(D2SAVESTAT_DEXTERITY);
+	pPlayer->nVitality = (WORD)D2Client_GetSaveStat(D2SAVESTAT_VITALITY);
+	pPlayer->dwHP = D2Client_GetSaveStat(D2SAVESTAT_HITPOINTS);
+	pPlayer->dwHPMax = D2Client_GetSaveStat(D2SAVESTAT_MAXHP);
+	pPlayer->dwMana = D2Client_GetSaveStat(D2SAVESTAT_MANA);
+	pPlayer->dwManaMax = D2Client_GetSaveStat(D2SAVESTAT_MAXMANA);
+	pPlayer->dwStamina = D2Client_GetSaveStat(D2SAVESTAT_STAMINA);
+	pPlayer->dwStaminaMax = D2Client_GetSaveStat(D2SAVESTAT_MAXSTAMINA);
+	pPlayer->dwLevel = D2Client_GetSaveStat(D2SAVESTAT_LEVEL);
+	pPlayer->dwExp = D2Client_GetSaveStat(D2SAVESTAT_EXPERIENCE);
+	pPlayer->dwGold = D2Client_GetSaveStat(D2SAVESTAT_GOLD);
+
+	D2Packet sp;
+	memset(&sp, 0, sizeof(sp));
+	sp.nPacketType = D2CPACKET_SETCHARSTATS;
+	BYTE *d = (BYTE *)&sp;
+	*(WORD *)(d + 1) = pPlayer->nStrength;
+	*(WORD *)(d + 3) = pPlayer->nDexterity;
+	*(WORD *)(d + 5) = pPlayer->nVitality;
+	*(WORD *)(d + 7) = pPlayer->nEnergy;
+	*(DWORD *)(d + 9) = pPlayer->dwHP;
+	*(DWORD *)(d + 13) = pPlayer->dwHPMax;
+	*(DWORD *)(d + 17) = pPlayer->dwMana;
+	*(DWORD *)(d + 21) = pPlayer->dwManaMax;
+	*(DWORD *)(d + 25) = pPlayer->dwStamina;
+	*(DWORD *)(d + 29) = pPlayer->dwStaminaMax;
+	*(WORD *)(d + 33) = (WORD)pPlayer->dwLevel;
+	*(DWORD *)(d + 35) = pPlayer->dwExp;
+	*(DWORD *)(d + 39) = pPlayer->dwGold;
+	engine->NET_SendClientPacket(&sp);
+
+	D2LOG(D2LogCat::General,
+		"Player stats from save: Lv%d STR%d DEX%d VIT%d ENE%d HP%d/%d gold=%d",
+		(int)pPlayer->dwLevel, (int)pPlayer->nStrength, (int)pPlayer->nDexterity,
+		(int)pPlayer->nVitality, (int)pPlayer->nEnergy,
+		(int)(pPlayer->dwHP >> 8), (int)(pPlayer->dwHPMax >> 8), (int)pPlayer->dwGold);
+}
+
+/*
  *	Load stuff between main menu and regular game
  *	@author	eezstreet
  */
@@ -527,6 +609,9 @@ static void D2Client_LoadData()
 					cl.currentSave.header.szCharacterName,
 					spawnX, spawnY);
 				D2LOG(D2LogCat::General, "Player spawned at (%d,%d) class=%d", (int)spawnX, (int)spawnY, (int)saveClass);
+
+				// S07: populate the unit's stats from the save + sync to server.
+				D2Client_ApplySaveStatsToPlayer(pPlayer);
 
 				gpGame->Initialize(1, nSaveAct, (WORD)nTownLevel,
 								   cl.currentSave.header.dwSeed,
