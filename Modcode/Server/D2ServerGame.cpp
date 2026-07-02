@@ -24,22 +24,26 @@ D2ServerGame::D2ServerGame()
 	  m_playerPathLen(0),
 	  m_playerPathIndex(0),
 	  m_numNPCs(0),
-	  m_rngState(0x1234abcd),
 	  m_dwPlayerAttackTarget(0),
 	  m_nPlayerAttackCooldown(0)
 {
 }
 
 /*
- *	Server RNG for AI rolls (S09/S10). Uses D2's monster-AI LCG multiplier
- *	(0x6AC690C5, from MONSTER_UpdateAI) for authenticity. D2 keys this per-unit
- *	off UnitAny.dwSeed2; a shared game-scoped stream is enough for now (per-unit
- *	seeding is a faithfulness follow-up).
+ *	Derive a deterministic per-unit RNG seed from the map seed and unit id.
+ *	Retail seeds UnitAny.dwSeed2 during unit creation from the game seed; AI and
+ *	combat then pull from that per-unit 64-bit stream (see MONSTER_UpdateAI
+ *	0x6fc39662). This mix is a faithful-STREAM stand-in: deterministic, distinct
+ *	per unit, and never all-zero. Porting the exact retail spawn-seed derivation
+ *	is the remaining faithfulness follow-up; the RNG algorithm itself is now
+ *	exact (Shared/D2Seed.hpp, proven by Tools/d2conform).
  */
-DWORD D2ServerGame::ServerRand()
+static void SeedUnitRng(D2Seed *pSeed, DWORD dwMapSeed, DWORD dwUnitId)
 {
-	m_rngState = m_rngState * 0x6AC690C5u + 12345u;
-	return (m_rngState >> 16) & 0x7FFF;
+	pSeed->dwLoSeed = (dwMapSeed ^ (dwUnitId * 2654435761u)) + 0x9E3779B9u;
+	pSeed->dwHiSeed = ((dwUnitId + 1u) * 40503u) ^ (dwMapSeed * 0x6AC690C5u);
+	if ((pSeed->dwLoSeed | pSeed->dwHiSeed) == 0) // never a dead all-zero seed
+		pSeed->dwLoSeed = dwUnitId | 1u;
 }
 
 D2ServerGame::~D2ServerGame()
@@ -236,13 +240,13 @@ void D2ServerGame::MonsterThink(DWORD dwUnitId)
 				// MONSTER_UpdateAI's idle attack-transition roll, < 0x1E).
 				if (pMon->dwMode == MONMODE_WL || pMon->dwMode == MONMODE_RN)
 					StopMonster(pMon);
-				if ((int)(ServerRand() % 100) < 30)
+				if ((int)D2Lib::smrand(&pMon->seed, 100) < 30)
 					ResolveAttack(pMon, pPlayer, false);
 			}
 			else if (dist <= AGGRO_RANGE)
 			{
 				// Target in range: 80% chance to (re)pursue toward the player.
-				if ((int)(ServerRand() % 100) < 80)
+				if ((int)D2Lib::smrand(&pMon->seed, 100) < 80)
 				{
 					// Aim for the tile beside the player on the monster's side,
 					// so the chaser ends up adjacent rather than overlapping.
@@ -254,14 +258,14 @@ void D2ServerGame::MonsterThink(DWORD dwUnitId)
 						StartMonsterMove(pMon, (WORD)tx, (WORD)ty);
 				}
 			}
-			else if (pMon->dwMode == MONMODE_NU && (int)(ServerRand() % 100) < 20)
+			else if (pMon->dwMode == MONMODE_NU && (int)D2Lib::smrand(&pMon->seed, 100) < 20)
 			{
 				// No target in range: idle-wander to a nearby walkable tile.
 				int baseX = (int)pMon->wX, baseY = (int)pMon->wY;
 				for (int tries = 0; tries < 6; tries++)
 				{
-					int wx = (int)(ServerRand() % 7) - 3;
-					int wy = (int)(ServerRand() % 7) - 3;
+					int wx = (int)D2Lib::smrand(&pMon->seed, 7) - 3;
+					int wy = (int)D2Lib::smrand(&pMon->seed, 7) - 3;
 					int tx = baseX + wx, ty = baseY + wy;
 					if ((wx != 0 || wy != 0) && m_collision.IsBuilt() &&
 						m_collision.IsWalkable(tx, ty))
@@ -314,6 +318,8 @@ D2UnitStrc *D2ServerGame::CreatePlayer(DWORD dwUnitId, BYTE nCharClass,
 	pUnit->dwLevel = 1;
 	pUnit->nLightRadius = 13;
 
+	SeedUnitRng(&pUnit->seed, m_dwMapSeed, dwUnitId);
+
 	m_units.AddUnit(pUnit);
 	return pUnit;
 }
@@ -340,6 +346,8 @@ D2UnitStrc *D2ServerGame::CreateMonster(DWORD dwUnitId, WORD wClassId,
 	pUnit->dwHP = 50 << 8;
 	pUnit->dwHPMax = 50 << 8;
 	pUnit->nLightRadius = 0;
+
+	SeedUnitRng(&pUnit->seed, m_dwMapSeed, dwUnitId);
 
 	m_units.AddUnit(pUnit);
 	return pUnit;
@@ -860,7 +868,7 @@ void D2ServerGame::ResolveAttack(D2UnitStrc *pAttacker, D2UnitStrc *pDefender, b
 		// Placeholder melee damage until weapons/items (S13+): a modest amount
 		// scaled by strength and level so the fight resolves in a few hits.
 		dmg = 8 + (int)pAttacker->nStrength / 20 + (int)pAttacker->dwLevel / 10
-			  + (int)(ServerRand() % 6);
+			  + (int)D2Lib::smrand(&pAttacker->seed, 6);
 	}
 	else
 	{
@@ -869,11 +877,11 @@ void D2ServerGame::ResolveAttack(D2UnitStrc *pAttacker, D2UnitStrc *pDefender, b
 		atkLvl = 3;
 		defDEF = (int)pDefender->nDexterity / 4;            // base defense from dex
 		defLvl = (int)pDefender->dwLevel;
-		dmg = 2 + (int)(ServerRand() % 4);                  // 2-5
+		dmg = 2 + (int)D2Lib::smrand(&pAttacker->seed, 4);  // 2-5
 	}
 
 	int chance = CalcHitChance(atkAR, atkLvl, defDEF, defLvl);
-	bool bHit = (int)(ServerRand() % 100) < chance;
+	bool bHit = (int)D2Lib::smrand(&pAttacker->seed, 100) < chance;
 	if (!bHit)
 		return; // miss
 

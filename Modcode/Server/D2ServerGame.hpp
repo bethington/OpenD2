@@ -57,10 +57,6 @@ private:
 	// Timed event queue (S08) — substrate for AI/skills/spawns/quests.
 	D2ServerEventQueue m_events;
 
-	// Server RNG (S09) for idle wander target selection.
-	DWORD m_rngState;
-	DWORD ServerRand();
-
 	// Combat (S11): the hostile the local player is attacking, + attack cadence.
 	DWORD m_dwPlayerAttackTarget;
 	int m_nPlayerAttackCooldown;
