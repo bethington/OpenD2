@@ -8,6 +8,9 @@ Method: every gameplay system below has a fully documented reference
 implementation in the Ghidra `diablo2` project (`/Mods/PD2-S12/` binaries;
 D2Common.dll 100% documented, D2Game.dll 99.8%, D2Client.dll 99.5%). Function
 plate comments contain algorithm steps, parameter docs, and struct layouts.
+For the seed-deterministic core (RNG, formulas, DRLG, drops), ports should be
+proven against the original via emulation — see
+[EMULATION_CONFORMANCE_PLAN.md](EMULATION_CONFORMANCE_PLAN.md).
 The workflow for each slice is:
 
 1. Decompile the relevant reference functions (named below) via ghidra-mcp.
