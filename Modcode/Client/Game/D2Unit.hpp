@@ -68,6 +68,11 @@ struct D2UnitStrc
     // From Ghidra: GetUnitLightRadius, GetMonsterLightRadius
     BYTE nLightRadius;
 
+    // Per-unit RNG seed (retail UnitAny.dwSeed2): AI and combat rolls pull from
+    // the unit's own 64-bit stream via D2Lib::smrand/srrand, matching the
+    // original's per-unit determinism. Seeded at spawn (see CreateMonster).
+    D2Seed seed;
+
     // Display
     char szName[16]; // Unit name (for players)
     BYTE nCharClass; // Character class (for players, from GetPlayerClassIdFromUnit)
