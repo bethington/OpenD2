@@ -49,6 +49,10 @@ private:
 	// Timed event queue (S08) — substrate for AI/skills/spawns/quests.
 	D2ServerEventQueue m_events;
 
+	// Server RNG (S09) for idle wander target selection.
+	DWORD m_rngState;
+	DWORD ServerRand();
+
 public:
 	D2ServerGame();
 	~D2ServerGame();
@@ -94,6 +98,11 @@ private:
 	// per-monster AI tick (a stub that reschedules itself until S10 fills it).
 	void DispatchEvent(const D2ServerEvent &evt);
 	void MonsterThink(DWORD dwUnitId);
+
+	// S09: server-authoritative monster movement. StartMonsterMove sends
+	// NPCMOVECOORD; StopMonster sends NPCSTOP.
+	void StartMonsterMove(D2UnitStrc *pMon, WORD wTargetX, WORD wTargetY);
+	void StopMonster(D2UnitStrc *pMon);
 };
 
 // Global server game instance (nullptr when not in a game)

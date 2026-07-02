@@ -133,6 +133,11 @@ private:
         DWORD dwUnitId;
         D2UnitType nUnitType;
         int nLastMode; // track mode changes for animation updates
+        // S09: smooth interpolated tile position for monster movement.
+        float fDrawTileX;
+        float fDrawTileY;
+        bool bDrawInit;
+        int nLastDir;
     };
     std::vector<UnitRenderInfo> m_unitRenders;
 

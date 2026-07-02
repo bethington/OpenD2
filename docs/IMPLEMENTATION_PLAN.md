@@ -202,12 +202,30 @@ a precise 10-tick cadence per unit.
 - Ghidra refs: D2Game `GAME_RescheduleMonsterAIEvent`,
   `MONSTER_ScheduleSpawnEvents` (0x6fc57e20).
 
-### S09 — Server-authoritative movement (comment-reserved)
-Path-following movement with velocity from `monstats`/charstats, run/walk,
-smooth client interpolation (client side already interpolates).
-- OpenD2: `D2ServerGame.cpp:188` movement handler.
-- Ghidra: D2Common `PATH_StepUnitAlongPath`, `PATH_SetPathMode`,
-  `PATH_ResolvePathModeAfterStep`, `AdvanceUnitPathStep` (0x6fd5d820).
+### S09 — Server-authoritative movement  ✅ DONE (2026-07-02)
+Server-driven monster movement with smooth client interpolation. Verified:
+NPCs idle-wander (server picks a nearby walkable tile, drives the unit tile by
+tile), the client renders them walking smoothly, and the game is stable
+(43 moves in a stress test at a raised wander rate).
+- **Server** (`D2ServerGame.cpp`): `MonsterThink` (the S08 event) gives idle
+  NPCs a ~15% chance to pick a nearby walkable tile; `StartMonsterMove` sends
+  `NPCMOVECOORD` and `UpdateMonsters` steps each walking monster one tile/tick
+  (collision-checked), `StopMonster` sends `NPCSTOP` on arrival/block. Uses
+  straight-line moves so the server step and the client dead-reckon stay in
+  sync (curved A* paths for monsters come with S10 via per-path-node sends).
+- **Client** (`D2World.cpp`): per-monster interpolation (`UnitRenderInfo`
+  `fDrawTileX/Y`) dead-reckons toward the server's target while walking and
+  snaps on stop; the walk-mode DCC animates via the existing token pipeline.
+- **Crash fixed (real bug):** `ITokenReference::GetNumberOfDirections/Frames`
+  dereferenced a null COF for COF-less monster/NPC tokens (many ship DCC-only).
+  Now null-safe (defaults 8 dirs / 1 frame); monster facing also avoids the COF
+  query and uses a fixed 8-direction remap (decode is direction-0 only per S03).
+- **Known follow-ups:** velocity is a flat 1 tile/tick (run + `monstats`/charstats
+  Speed columns are a data-table follow-up); monster moves are straight-line
+  (A*-path sends with real AI in S10); the town-NPC wander is a movement demo —
+  S10 makes town NPCs static and hostile monsters chase.
+- Ghidra refs: D2Common `PATH_StepUnitAlongPath`, `AdvanceUnitPathStep`
+  (0x6fd5d820), `PATH_SetVelocityFromDirection`.
 
 ### S10 — Monster AI (comment-reserved)
 Per-monster AI events: target search, probabilistic action rolls, wander,
