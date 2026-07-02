@@ -24,7 +24,9 @@ D2ServerGame::D2ServerGame()
 	  m_playerPathLen(0),
 	  m_playerPathIndex(0),
 	  m_numNPCs(0),
-	  m_rngState(0x1234abcd)
+	  m_rngState(0x1234abcd),
+	  m_dwPlayerAttackTarget(0),
+	  m_nPlayerAttackCooldown(0)
 {
 }
 
@@ -178,6 +180,7 @@ void D2ServerGame::Tick()
 
 	UpdatePlayers();
 	UpdateMonsters();
+	UpdateCombat();
 }
 
 /*
@@ -229,9 +232,12 @@ void D2ServerGame::MonsterThink(DWORD dwUnitId)
 
 			if (dist <= 1)
 			{
-				// Adjacent to the target: stop and hold. (S11: 30% attack roll.)
+				// Adjacent: stop moving, then a 30% chance to attack (matches
+				// MONSTER_UpdateAI's idle attack-transition roll, < 0x1E).
 				if (pMon->dwMode == MONMODE_WL || pMon->dwMode == MONMODE_RN)
 					StopMonster(pMon);
+				if ((int)(ServerRand() % 100) < 30)
+					ResolveAttack(pMon, pPlayer, false);
 			}
 			else if (dist <= AGGRO_RANGE)
 			{
@@ -441,20 +447,26 @@ void D2ServerGame::HandleClientPacket(D2Packet *pPacket)
 		D2UnitStrc *pTarget = m_units.FindUnit((D2UnitType)dwActorType, dwActorId);
 		if (pTarget != nullptr)
 		{
-			D2Packet response;
-			memset(&response, 0, sizeof(response));
-			response.nPacketType = D2SPACKET_NPCINFO;
+			// S11: clicking a hostile monster starts an attack; clicking a
+			// friendly NPC opens the (talk) interaction as before.
+			if (pTarget->nUnitType == UNIT_MONSTER &&
+				D2_IsMonsterHostile((WORD)pTarget->dwClassId))
+			{
+				m_dwPlayerAttackTarget = pTarget->dwUnitId;
+			}
+			else
+			{
+				D2Packet response;
+				memset(&response, 0, sizeof(response));
+				response.nPacketType = D2SPACKET_NPCINFO;
 
-			BYTE *rdata = (BYTE *)&response;
-			*(rdata + 1) = (BYTE)pTarget->nUnitType;
-			*(DWORD *)(rdata + 2) = pTarget->dwUnitId;
-			// bytes 6.. are NPC state info (menu availability etc.) — unused
-			// for now; the client resolves the name from its own unit list.
+				BYTE *rdata = (BYTE *)&response;
+				*(rdata + 1) = (BYTE)pTarget->nUnitType;
+				*(DWORD *)(rdata + 2) = pTarget->dwUnitId;
+				// bytes 6.. are NPC state info; the client resolves the name.
 
-			SendToClient(&response);
-
-			engine->Print(PRIORITY_MESSAGE, "D2Server: INTERACT with unit id=%u type=%u",
-						  dwActorId, dwActorType);
+				SendToClient(&response);
+			}
 		}
 		break;
 	}
@@ -756,5 +768,167 @@ void D2ServerGame::UpdateMonsters()
 
 		if (m_monPathIdx[slot] >= m_monPathLen[slot])
 			StopMonster(pMon);
+	}
+}
+
+/*
+ *	Diablo 2 to-hit chance (percent), clamped to [5, 95]:
+ *	  100 * 2 * AR/(AR+DEF) * alvl/(alvl+dlvl)
+ *	(The canonical D2 attack formula; see D2Game combat.)
+ */
+static int CalcHitChance(int atkAR, int atkLvl, int defDEF, int defLvl)
+{
+	if (atkAR < 1) atkAR = 1;
+	int denomAR = atkAR + defDEF;
+	if (denomAR < 1) denomAR = 1;
+	int denomLvl = atkLvl + defLvl;
+	if (denomLvl < 1) denomLvl = 1;
+
+	int chance = (200 * atkAR) / denomAR;   // 2*AR/(AR+DEF) as a percentage
+	chance = (chance * atkLvl) / denomLvl;  // * alvl/(alvl+dlvl)
+	if (chance < 5) chance = 5;
+	if (chance > 95) chance = 95;
+	return chance;
+}
+
+/*
+ *	Send the player's authoritative life/mana/stamina to the client (LIFEMANA,
+ *	0x95). Values are display units (unit HP is stored <<8).
+ */
+void D2ServerGame::SendPlayerLife(D2UnitStrc *pPlayer)
+{
+	D2Packet pkt;
+	memset(&pkt, 0, sizeof(pkt));
+	pkt.nPacketType = D2SPACKET_LIFEMANA;
+	BYTE *d = (BYTE *)&pkt;
+	*(WORD *)(d + 1) = (WORD)(pPlayer->dwHP >> 8);
+	*(WORD *)(d + 3) = (WORD)(pPlayer->dwMana >> 8);
+	*(WORD *)(d + 5) = (WORD)(pPlayer->dwStamina >> 8);
+	*(WORD *)(d + 7) = pPlayer->wX;
+	*(WORD *)(d + 9) = pPlayer->wY;
+	SendToClient(&pkt);
+}
+
+/*
+ *	Kill a monster: grant the player a little XP, tell the client to remove it
+ *	(REMOVEOBJECT), and free the unit. Its AI think event lapses on its own
+ *	(MonsterThink finds no unit and stops rescheduling).
+ */
+void D2ServerGame::KillMonster(D2UnitStrc *pMon)
+{
+	DWORD dwId = pMon->dwUnitId;
+
+	D2UnitStrc *pPlayer = m_units.FindUnit(UNIT_PLAYER, m_dwLocalPlayerId);
+	if (pPlayer != nullptr)
+		pPlayer->dwExp += 5; // placeholder XP; monstats-driven award is a follow-up
+
+	if (m_dwPlayerAttackTarget == dwId)
+		m_dwPlayerAttackTarget = 0;
+
+	// REMOVEOBJECT (0x0A): BYTE actorType, DWORD actorID.
+	D2Packet pkt;
+	memset(&pkt, 0, sizeof(pkt));
+	pkt.nPacketType = D2SPACKET_REMOVEOBJECT;
+	BYTE *d = (BYTE *)&pkt;
+	*(d + 1) = UNIT_MONSTER;
+	*(DWORD *)(d + 2) = dwId;
+	SendToClient(&pkt);
+
+	m_units.RemoveUnit(UNIT_MONSTER, dwId);
+}
+
+/*
+ *	Resolve one melee attack: roll to-hit (AR vs defense), and on a hit apply
+ *	damage to the defender, killing it / syncing life as needed. Stats come from
+ *	the character attributes (players) or fixed values (the S10 test Fallen);
+ *	weapon/monstats-driven AR and damage arrive with items (S13+) and the
+ *	monstats data table.
+ */
+void D2ServerGame::ResolveAttack(D2UnitStrc *pAttacker, D2UnitStrc *pDefender, bool bAttackerIsPlayer)
+{
+	if (pAttacker == nullptr || pDefender == nullptr)
+		return;
+
+	int atkAR, atkLvl, defDEF, defLvl, dmg;
+	if (bAttackerIsPlayer)
+	{
+		// Player attacking a monster.
+		atkAR = (int)pAttacker->nDexterity * 5;             // base AR from dex
+		atkLvl = (int)pAttacker->dwLevel;
+		defDEF = 15;                                        // Fallen defense
+		defLvl = 3;
+		// Placeholder melee damage until weapons/items (S13+): a modest amount
+		// scaled by strength and level so the fight resolves in a few hits.
+		dmg = 8 + (int)pAttacker->nStrength / 20 + (int)pAttacker->dwLevel / 10
+			  + (int)(ServerRand() % 6);
+	}
+	else
+	{
+		// Monster (Fallen) attacking the player.
+		atkAR = 80;
+		atkLvl = 3;
+		defDEF = (int)pDefender->nDexterity / 4;            // base defense from dex
+		defLvl = (int)pDefender->dwLevel;
+		dmg = 2 + (int)(ServerRand() % 4);                  // 2-5
+	}
+
+	int chance = CalcHitChance(atkAR, atkLvl, defDEF, defLvl);
+	bool bHit = (int)(ServerRand() % 100) < chance;
+	if (!bHit)
+		return; // miss
+
+	DWORD dmgShifted = (DWORD)dmg << 8;
+	if (pDefender->dwHP <= dmgShifted)
+		pDefender->dwHP = 0;
+	else
+		pDefender->dwHP -= dmgShifted;
+
+	if (pDefender->dwHP == 0)
+	{
+		if (pDefender->nUnitType == UNIT_MONSTER)
+			KillMonster(pDefender);
+		// (Player death handling is a later slice; the Fallen can't out-damage
+		// a level-94 character here.)
+		return;
+	}
+
+	// Sync the affected unit's life to the client.
+	if (pDefender->nUnitType == UNIT_PLAYER)
+		SendPlayerLife(pDefender);
+	// Monster life rides along on its next NPC packet; a health bar is later.
+}
+
+/*
+ *	Drive the local player's melee attack against its current target (S11).
+ *	When adjacent, attack on a fixed cadence; the click-to-walk (S06) brings the
+ *	player into range, and the Fallen's own chase keeps it there.
+ */
+void D2ServerGame::UpdateCombat()
+{
+	if (m_nPlayerAttackCooldown > 0)
+		m_nPlayerAttackCooldown--;
+
+	if (m_dwPlayerAttackTarget == 0)
+		return;
+
+	D2UnitStrc *pPlayer = m_units.FindUnit(UNIT_PLAYER, m_dwLocalPlayerId);
+	D2UnitStrc *pTarget = m_units.FindUnit(UNIT_MONSTER, m_dwPlayerAttackTarget);
+	if (pPlayer == nullptr || pTarget == nullptr)
+	{
+		m_dwPlayerAttackTarget = 0;
+		return;
+	}
+
+	int dx = (int)pTarget->wX - (int)pPlayer->wX;
+	int dy = (int)pTarget->wY - (int)pPlayer->wY;
+	int adx = dx < 0 ? -dx : dx;
+	int ady = dy < 0 ? -dy : dy;
+	int dist = adx > ady ? adx : ady;
+
+	static const int ATTACK_PERIOD = 8; // ~3 hits/sec at 25 fps
+	if (dist <= 1 && m_nPlayerAttackCooldown <= 0)
+	{
+		ResolveAttack(pPlayer, pTarget, true);
+		m_nPlayerAttackCooldown = ATTACK_PERIOD;
 	}
 }
