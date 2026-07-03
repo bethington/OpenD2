@@ -4,9 +4,23 @@ A methodology plan for building OpenD2 as a *provably faithful* Diablo 2
 reimplementation (PD2-S12 / 1.13c base) by validating each port against the
 original binaries as an executable oracle.
 
-This is the companion to [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md): that
-file lists *what* to build slice by slice; this one defines *how* to prove each
-slice matches the original.
+**How the planning docs fit together (read this first):**
+
+- **[IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md)** — the product *roadmap*:
+  what to build next and in what order to reach a complete, playable clone. It
+  sequences BOTH the conformable core (combat, drops, DRLG, AI) and the
+  presentation/engine half (rendering, HUD, menus, editor, input) that this plan
+  deliberately does not govern.
+- **This document** — the *method + machinery*: how each conformable slice is
+  proven bit-identical to the PD2-S12 binary, and the tooling that executes that
+  at scale (§13–§14).
+- **The fun-doc dashboard / coverage board** — the *live state*: where each
+  function stands right now (documented / ported / proven). Per-function status
+  lives there, not in these docs, so the plans stay stable strategy.
+
+The core thesis (below) is that **porting a function IS how its analysis gets
+verified**: a port that passes vectors minted from the binary proves the
+decompilation was right; a failing port means the analysis or the port is wrong.
 
 ---
 
@@ -40,7 +54,7 @@ the guesses with verified ports.
   match bit-for-bit or the experience diverges. These are simultaneously the
   highest-risk to approximate and the highest-value to prove.
 
-## 3. Three oracle modes
+## 3. Four oracle modes
 
 1. **Static emulation** — Ghidra MCP `emulate_function`. Run a self-contained
    function with controlled register/memory inputs. Best for leaf functions:
@@ -49,10 +63,18 @@ the guesses with verified ports.
    `C:\Diablo2`, set breakpoints, `debugger_trace_function`). Captures real
    inputs/outputs for functions too entangled to emulate in isolation (deep
    struct pointers, global state). Best for validating whole flows.
-3. **Golden vectors** — freeze captured `(input, output)` tuples from either mode
-   into repo-checked fixtures. Unit tests replay them, so the suite runs **with
-   no Ghidra attached**. Ghidra mints/expands vectors; it is not a test-time
-   dependency.
+3. **In-process invocation (game-control harness)** — the debugger CALLS a
+   documented function directly in the live process with chosen inputs (set up the
+   calling convention, point EIP at the function, breakpoint the return, read the
+   result + output memory), then restores state. Generates oracles for ANY
+   function — entangled or not — with NO manual play, and sidesteps the WOW64
+   `emulate_function` limit. A ghidra-mcp debugger feature (built 2026-07-03). The
+   same harness reads/writes live game state to set up scenarios and understand
+   behavior. See the `reference-debugger-sim-runs` memory.
+4. **Golden vectors** — freeze captured `(input, output)` tuples from any mode
+   above into repo-checked fixtures. Unit tests replay them, so the suite runs
+   **with no Ghidra attached**. Ghidra mints/expands vectors; it is not a
+   test-time dependency.
 
 ## 4. Layered architecture (build bottom-up, gate each layer on conformance)
 
@@ -179,10 +201,20 @@ source or a shared static lib so it tests the shipping code, not a copy.
      run-controlling a thread whose 32-bit context was overwritten (the set EIP
      isn't committed on `step`/`go`). Passive breakpoint capture during real
      play still works and remains the path for a true live-execution oracle.
-3. **Gate the big deterministic slices from day one** — S14 treasure drops
-   (`TREASURE_PickItemsFromTC` @ D2Game `0x6fcea760`, `ITEMS_GenerateItemDrop`
-   0x6fc31a70) and S17–S19 DRLG. For these, "close" is worthless; build them
-   conformance-first.
+3. **Gate the big deterministic slices from day one** — S14 treasure drops and
+   S17–S19 DRLG. For these, "close" is worthless; build them conformance-first.
+   - **Live drop capture PROVEN (2026-07-03).** The real monster-drop path is
+     `ProcessTreasureClassDrop` @ D2Game `0x6fc32380` (vanilla, still live under
+     PD2 — not overridden), reached via `ITEMS_GenerateItemDrop` `0x6fc31a70`
+     (nMode=4). `TREASURE_PickItemsFromTC` `0x6fcea760` is a chest/init path, not
+     monster drops. Attaching the ghidra-mcp debugger to the running PD2 game
+     (see `reference_debugger_sim_runs` memory) and breakpointing
+     `ProcessTreasureClassDrop`, we captured real oracles off Fallen kills: the
+     per-monster 64-bit RNG seed (`pSourceUnit+0x20`) that drives the drop — the
+     same LCG proved in Layer 0 — plus the treasure-class struct bytes. This
+     confirms drops are conformance-capturable from the live binary. Still TODO
+     for a full golden vector: capture the OUTPUT items (with `pOutputArray`=0 the
+     items are created directly in-world) and build the port to assert against.
 
 ## 10. Milestone that proves it works
 
@@ -209,3 +241,58 @@ Conformance where it is cheap and the cost of being wrong is high — **RNG →
 formulas → DRLG → drops**. Visual and behavioral verification everywhere else.
 Not conformance-everywhere dogma; a scalpel aimed at the seed-deterministic core
 that makes Diablo 2 *Diablo 2*.
+
+## 13. The conformance factory (tooling)
+
+The method above is executed by a concrete toolchain — the "factory" in the
+`ghidra-mcp` repo — kept decoupled from OpenD2 (the "product"). OpenD2 ships only
+its own code + committed vectors; the factory's state stays in `ghidra-mcp`.
+
+- **Ghidra = source of truth for per-function state.** Four function tags carry
+  the conformance lifecycle: `ANALYZED_RUNTIME` (verified against the live
+  running process), `ORACLE` (mints / can mint golden vectors), `PORTED` (a live
+  OpenD2 equivalent exists), `PROVEN` (that port passes its vectors). Queryable,
+  scalable to ~10k functions, visible in CodeBrowser.
+- **Bidirectional links.** A Ghidra `@OPEND2 path=… symbol=…` comment points at
+  the port; the OpenD2 source carries the reverse
+  `@PD2S12 Module!Symbol @ 0xADDR` marker. The OpenD2 markers are the link source
+  of truth (grep-able, in sync with committed code).
+- **Live-capture oracle (unblocked 2026-07-03).** Mode 2 (live tracing) now
+  works: attach the ghidra-mcp debugger to the running PD2 game with exception
+  pass-through + the window focused, breakpoint the real function, read
+  inputs→outputs. Proven on the RNG and on `ProcessTreasureClassDrop` drop rolls.
+  See the `reference-debugger-sim-runs` memory.
+- **The workbench dashboard.** fun-doc's dashboard has a Conformance tab: an
+  implementation-coverage board (ported/proven per binary) + a side-by-side view
+  (PD2-S12 assembly │ decompiled pseudocode │ live OpenD2 port) for any linked
+  function. Headlessly testable (Flask test client) and browser-testable
+  (Playwright).
+- **Protection.** Conformance-tagged functions are excluded from the auto-doc
+  selector so a cheap worker can never overwrite a hand-verified plate.
+
+## 14. The document → port → prove pipeline
+
+fun-doc already runs Stage-1 workers that DOCUMENT a function in Ghidra (static
+analysis, cheap models like MiniMax, scored 0–100 %, supervised). The conformance
+method extends this into a gated pipeline:
+
+1. **Document** (Stage 1, existing) — name / type / plate / struct the function.
+2. **Port** (Stage 2) — draft the OpenD2 equivalent, bottom-up (leaves first).
+3. **Prove** (the gate) — mint vectors from the binary (static emulation or live
+   capture), run the conformance test. `PROVEN` is applied ONLY on green.
+
+**PROVEN is a gate, not a label.** A port with no passing vector is a hypothesis,
+not verification. Never merge or tag an unproven port. A cheap model may DRAFT a
+port, but the vector gate — not the model — decides correctness. Weak vectors give
+false confidence, so fuzz the input space broadly and include the edge cases the
+decompiler flags (0, powers of two, overflow guards).
+
+**Supervisor stays in the loop at the PROVE step** (vector failures, ambiguous
+ports, harness gaps), not the draft step. The dashboard's dual tests (headless
+data + Playwright UI) verify the TOOLING; the conformance vectors verify the
+PORTS — two different safety nets, don't conflate them.
+
+**Prioritization = conformance-cheapness × game-value.** Pure leaf functions in
+the seed-deterministic core first (RNG → formulas → DRLG → drops). Never port
+library code (glide3x / libcrypto / bink) — use real libraries or stubs. Prove the
+vertical slice (§10 milestone) before broadening.

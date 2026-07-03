@@ -1,0 +1,362 @@
+[
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 0
+    },
+    "out": {
+      "bonus": 0
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 1
+    },
+    "out": {
+      "bonus": 0
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 2
+    },
+    "out": {
+      "bonus": 8
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 3
+    },
+    "out": {
+      "bonus": 16
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 4
+    },
+    "out": {
+      "bonus": 24
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 5
+    },
+    "out": {
+      "bonus": 32
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 6
+    },
+    "out": {
+      "bonus": 40
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 7
+    },
+    "out": {
+      "bonus": 48
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 8
+    },
+    "out": {
+      "bonus": 56
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 9
+    },
+    "out": {
+      "bonus": 56
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 10
+    },
+    "out": {
+      "bonus": 64
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 11
+    },
+    "out": {
+      "bonus": 72
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 12
+    },
+    "out": {
+      "bonus": 80
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 13
+    },
+    "out": {
+      "bonus": 88
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 14
+    },
+    "out": {
+      "bonus": 96
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 15
+    },
+    "out": {
+      "bonus": 104
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 16
+    },
+    "out": {
+      "bonus": 112
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 17
+    },
+    "out": {
+      "bonus": 120
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 18
+    },
+    "out": {
+      "bonus": 128
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 19
+    },
+    "out": {
+      "bonus": 136
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 20
+    },
+    "out": {
+      "bonus": 144
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 21
+    },
+    "out": {
+      "bonus": 152
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 22
+    },
+    "out": {
+      "bonus": 160
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 23
+    },
+    "out": {
+      "bonus": 168
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 24
+    },
+    "out": {
+      "bonus": 176
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 25
+    },
+    "out": {
+      "bonus": 184
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 26
+    },
+    "out": {
+      "bonus": 192
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 27
+    },
+    "out": {
+      "bonus": 200
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 28
+    },
+    "out": {
+      "bonus": 208
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 29
+    },
+    "out": {
+      "bonus": 216
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 30
+    },
+    "out": {
+      "bonus": 224
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 40
+    },
+    "out": {
+      "bonus": 304
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 50
+    },
+    "out": {
+      "bonus": 384
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 75
+    },
+    "out": {
+      "bonus": 584
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 1,
+      "level": 99
+    },
+    "out": {
+      "bonus": 776
+    }
+  },
+  {
+    "fn": "D2_CalcDamageBonusByLevel",
+    "in": {
+      "enabled": 0,
+      "level": 9
+    },
+    "out": {
+      "bonus": 0
+    }
+  }
+]

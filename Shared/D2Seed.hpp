@@ -27,6 +27,7 @@ namespace D2Lib
 	// D2 RNG LCG multiplier (0x6AC690C5). Same constant as D2SEED_MAGIC.
 	static const uint32_t D2_RNG_MULT = 0x6AC690C5u;
 
+	// @PD2S12 D2Common!SEED_GetRandomNumberAlt @ 0x6fd51100  (conformance: PROVEN)
 	// Advance the 64-bit seed (lo/hi) in place. Returns the low dword, which is
 	// the raw "random number" the original SEED_* advance yields.
 	// Mirrors: MUL EDX ; ADD EAX,hi ; ADC EDX,0  (EDX:EAX = new 64-bit seed).
@@ -38,6 +39,7 @@ namespace D2Lib
 		return lo;
 	}
 
+	// @PD2S12 D2Common!SEED_GetRandomNumber @ 0x6fd510b0  (conformance: PROVEN)
 	// SEED_GetRandomNumber / SEED_GetRandomNumberAlt: number in [0, dwMax).
 	// Guard, advance, then reduce low32 by a power-of-two mask or a modulo.
 	inline uint32_t D2Seed_Random(uint32_t& lo, uint32_t& hi, uint32_t dwMax)
@@ -50,6 +52,7 @@ namespace D2Lib
 		return lo & (dwMax - 1);				// power of two -> fast mask
 	}
 
+	// @PD2S12 D2Common!SEED_GetRandomInRange @ 0x6fd51180  (conformance: PROVEN)
 	// SEED_GetRandomInRange: inclusive [nMin, nMax], signed semantics.
 	// Range size is (nMax - nMin + 1); returns nMin on bad bounds / overflow.
 	inline int32_t D2Seed_RandomInRange(uint32_t& lo, uint32_t& hi, int32_t nMin, int32_t nMax)

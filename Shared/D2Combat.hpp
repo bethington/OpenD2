@@ -54,4 +54,28 @@ namespace D2Lib
 			result = 95;
 		return result;
 	}
+
+	// ------------------------------------------------------------------------
+	// @PD2S12 D2Game!CalcDamageBonusByLevel @ 0x6fc970a0  (conformance: PROVEN)
+	// Monster damage-bonus by level (D2Game DATATBLS/DataTbls.cpp). Verified
+	// bit-exact against the LIVE PD2-S12 binary via the in-process call oracle:
+	// the real function was invoked with chosen inputs through the ghidra-mcp
+	// debugger and its outputs frozen into Tools/d2conform/vectors/calcdmgbonus
+	// .json (37 vectors). bEnabled = the monster record's bDamageBonusEnabled
+	// byte (+0x6D) != 0; nLevel is the monster level (passed in EAX by the caller).
+	//   level <= 1 or !enabled -> 0
+	//   levels 2-8             -> precomputed table {8,16,24,32,40,48,56}
+	//   levels 9+              -> level*8 - 16   (linear scaling)
+	inline int D2_CalcDamageBonusByLevel(bool bEnabled, int nLevel)
+	{
+		if (!bEnabled || nLevel <= 1)
+			return 0;
+		if (nLevel < 9)
+		{
+			// g_anDamageBonusLevelTable[2..8], precomputed in the binary.
+			static const int anTable[9] = { 0, 0, 8, 16, 24, 32, 40, 48, 56 };
+			return anTable[nLevel];
+		}
+		return nLevel * 8 - 16;
+	}
 }

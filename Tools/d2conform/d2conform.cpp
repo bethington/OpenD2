@@ -212,6 +212,20 @@ static bool run_case(const JVal& c, int idx, const std::string& file)
 		}
 		return true;
 	}
+	else if (fn == "D2_CalcDamageBonusByLevel")
+	{
+		bool enabled = in->n("enabled") != 0;
+		int  level   = (int)in->n("level");
+		int  got     = D2Lib::D2_CalcDamageBonusByLevel(enabled, level);
+		int  exp     = (int)out->n("bonus");
+		if (got != exp)
+		{
+			printf("  FAIL %s[%d] %s(enabled=%d,level=%d): expected %d got %d\n",
+				file.c_str(), idx, fn.c_str(), enabled ? 1 : 0, level, exp, got);
+			return false;
+		}
+		return true;
+	}
 
 	printf("  FAIL %s[%d]: unknown fn '%s'\n", file.c_str(), idx, fn.c_str());
 	return false;
@@ -264,6 +278,7 @@ int main(int argc, char** argv)
 		// Default suite. Add new vector files here as ports are added.
 		files.push_back(std::string(D2CONFORM_VECTOR_DIR) + "/rng.json");
 		files.push_back(std::string(D2CONFORM_VECTOR_DIR) + "/tohit.json");
+		files.push_back(std::string(D2CONFORM_VECTOR_DIR) + "/calcdmgbonus.json");
 	}
 
 	printf("d2conform - emulation-based conformance suite\n");
