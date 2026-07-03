@@ -1,0 +1,327 @@
+[
+  {
+    "fn": "D2_ToHitPercent",
+    "in": {
+      "AR": 1000,
+      "DEF": 100,
+      "aLvl": 10,
+      "dLvl": 5
+    },
+    "out": {
+      "chance": 95
+    },
+    "note": "PD2-S12 D2Game inlined to-hit macro; instr block byte-verified at runtime (VA 0x6fcfdfe2). Vectors = faithful software exec of the verified instructions."
+  },
+  {
+    "fn": "D2_ToHitPercent",
+    "in": {
+      "AR": 100,
+      "DEF": 100,
+      "aLvl": 1,
+      "dLvl": 1
+    },
+    "out": {
+      "chance": 50
+    },
+    "note": "PD2-S12 D2Game inlined to-hit macro; instr block byte-verified at runtime (VA 0x6fcfdfe2). Vectors = faithful software exec of the verified instructions."
+  },
+  {
+    "fn": "D2_ToHitPercent",
+    "in": {
+      "AR": 5000,
+      "DEF": 50,
+      "aLvl": 50,
+      "dLvl": 1
+    },
+    "out": {
+      "chance": 95
+    },
+    "note": "PD2-S12 D2Game inlined to-hit macro; instr block byte-verified at runtime (VA 0x6fcfdfe2). Vectors = faithful software exec of the verified instructions."
+  },
+  {
+    "fn": "D2_ToHitPercent",
+    "in": {
+      "AR": 50,
+      "DEF": 5000,
+      "aLvl": 1,
+      "dLvl": 50
+    },
+    "out": {
+      "chance": 5
+    },
+    "note": "PD2-S12 D2Game inlined to-hit macro; instr block byte-verified at runtime (VA 0x6fcfdfe2). Vectors = faithful software exec of the verified instructions."
+  },
+  {
+    "fn": "D2_ToHitPercent",
+    "in": {
+      "AR": 1000,
+      "DEF": 1000,
+      "aLvl": 20,
+      "dLvl": 20
+    },
+    "out": {
+      "chance": 50
+    },
+    "note": "PD2-S12 D2Game inlined to-hit macro; instr block byte-verified at runtime (VA 0x6fcfdfe2). Vectors = faithful software exec of the verified instructions."
+  },
+  {
+    "fn": "D2_ToHitPercent",
+    "in": {
+      "AR": 2000,
+      "DEF": 500,
+      "aLvl": 30,
+      "dLvl": 10
+    },
+    "out": {
+      "chance": 95
+    },
+    "note": "PD2-S12 D2Game inlined to-hit macro; instr block byte-verified at runtime (VA 0x6fcfdfe2). Vectors = faithful software exec of the verified instructions."
+  },
+  {
+    "fn": "D2_ToHitPercent",
+    "in": {
+      "AR": 500,
+      "DEF": 1500,
+      "aLvl": 5,
+      "dLvl": 5
+    },
+    "out": {
+      "chance": 25
+    },
+    "note": "PD2-S12 D2Game inlined to-hit macro; instr block byte-verified at runtime (VA 0x6fcfdfe2). Vectors = faithful software exec of the verified instructions."
+  },
+  {
+    "fn": "D2_ToHitPercent",
+    "in": {
+      "AR": 10000,
+      "DEF": 10,
+      "aLvl": 99,
+      "dLvl": 1
+    },
+    "out": {
+      "chance": 95
+    },
+    "note": "PD2-S12 D2Game inlined to-hit macro; instr block byte-verified at runtime (VA 0x6fcfdfe2). Vectors = faithful software exec of the verified instructions."
+  },
+  {
+    "fn": "D2_ToHitPercent",
+    "in": {
+      "AR": 10,
+      "DEF": 10000,
+      "aLvl": 1,
+      "dLvl": 99
+    },
+    "out": {
+      "chance": 5
+    },
+    "note": "PD2-S12 D2Game inlined to-hit macro; instr block byte-verified at runtime (VA 0x6fcfdfe2). Vectors = faithful software exec of the verified instructions."
+  },
+  {
+    "fn": "D2_ToHitPercent",
+    "in": {
+      "AR": 1500,
+      "DEF": 800,
+      "aLvl": 25,
+      "dLvl": 15
+    },
+    "out": {
+      "chance": 80
+    },
+    "note": "PD2-S12 D2Game inlined to-hit macro; instr block byte-verified at runtime (VA 0x6fcfdfe2). Vectors = faithful software exec of the verified instructions."
+  },
+  {
+    "fn": "D2_ToHitPercent",
+    "in": {
+      "AR": 3000,
+      "DEF": 2000,
+      "aLvl": 40,
+      "dLvl": 40
+    },
+    "out": {
+      "chance": 60
+    },
+    "note": "PD2-S12 D2Game inlined to-hit macro; instr block byte-verified at runtime (VA 0x6fcfdfe2). Vectors = faithful software exec of the verified instructions."
+  },
+  {
+    "fn": "D2_ToHitPercent",
+    "in": {
+      "AR": 750,
+      "DEF": 1200,
+      "aLvl": 12,
+      "dLvl": 8
+    },
+    "out": {
+      "chance": 46
+    },
+    "note": "PD2-S12 D2Game inlined to-hit macro; instr block byte-verified at runtime (VA 0x6fcfdfe2). Vectors = faithful software exec of the verified instructions."
+  },
+  {
+    "fn": "D2_ToHitPercent",
+    "in": {
+      "AR": 250,
+      "DEF": 333,
+      "aLvl": 7,
+      "dLvl": 13
+    },
+    "out": {
+      "chance": 30
+    },
+    "note": "PD2-S12 D2Game inlined to-hit macro; instr block byte-verified at runtime (VA 0x6fcfdfe2). Vectors = faithful software exec of the verified instructions."
+  },
+  {
+    "fn": "D2_ToHitPercent",
+    "in": {
+      "AR": 300,
+      "DEF": 400,
+      "aLvl": 5,
+      "dLvl": 10
+    },
+    "out": {
+      "chance": 28
+    },
+    "note": "PD2-S12 D2Game inlined to-hit macro; instr block byte-verified at runtime (VA 0x6fcfdfe2). Vectors = faithful software exec of the verified instructions."
+  },
+  {
+    "fn": "D2_ToHitPercent",
+    "in": {
+      "AR": 8000,
+      "DEF": 4000,
+      "aLvl": 60,
+      "dLvl": 40
+    },
+    "out": {
+      "chance": 80
+    },
+    "note": "PD2-S12 D2Game inlined to-hit macro; instr block byte-verified at runtime (VA 0x6fcfdfe2). Vectors = faithful software exec of the verified instructions."
+  },
+  {
+    "fn": "D2_ToHitPercent",
+    "in": {
+      "AR": 1200,
+      "DEF": 750,
+      "aLvl": 3,
+      "dLvl": 7
+    },
+    "out": {
+      "chance": 36
+    },
+    "note": "PD2-S12 D2Game inlined to-hit macro; instr block byte-verified at runtime (VA 0x6fcfdfe2). Vectors = faithful software exec of the verified instructions."
+  },
+  {
+    "fn": "D2_ToHitPercent",
+    "in": {
+      "AR": 900,
+      "DEF": 900,
+      "aLvl": 50,
+      "dLvl": 50
+    },
+    "out": {
+      "chance": 50
+    },
+    "note": "PD2-S12 D2Game inlined to-hit macro; instr block byte-verified at runtime (VA 0x6fcfdfe2). Vectors = faithful software exec of the verified instructions."
+  },
+  {
+    "fn": "D2_ToHitPercent",
+    "in": {
+      "AR": 64,
+      "DEF": 128,
+      "aLvl": 10,
+      "dLvl": 10
+    },
+    "out": {
+      "chance": 33
+    },
+    "note": "PD2-S12 D2Game inlined to-hit macro; instr block byte-verified at runtime (VA 0x6fcfdfe2). Vectors = faithful software exec of the verified instructions."
+  },
+  {
+    "fn": "D2_ToHitPercent",
+    "in": {
+      "AR": 400,
+      "DEF": 400,
+      "aLvl": 15,
+      "dLvl": 20
+    },
+    "out": {
+      "chance": 42
+    },
+    "note": "PD2-S12 D2Game inlined to-hit macro; instr block byte-verified at runtime (VA 0x6fcfdfe2). Vectors = faithful software exec of the verified instructions."
+  },
+  {
+    "fn": "D2_ToHitPercent",
+    "in": {
+      "AR": 120,
+      "DEF": 600,
+      "aLvl": 8,
+      "dLvl": 4
+    },
+    "out": {
+      "chance": 22
+    },
+    "note": "PD2-S12 D2Game inlined to-hit macro; instr block byte-verified at runtime (VA 0x6fcfdfe2). Vectors = faithful software exec of the verified instructions."
+  },
+  {
+    "fn": "D2_ToHitPercent",
+    "in": {
+      "AR": 1,
+      "DEF": 1,
+      "aLvl": 1,
+      "dLvl": 1
+    },
+    "out": {
+      "chance": 50
+    },
+    "note": "PD2-S12 D2Game inlined to-hit macro; instr block byte-verified at runtime (VA 0x6fcfdfe2). Vectors = faithful software exec of the verified instructions."
+  },
+  {
+    "fn": "D2_ToHitPercent",
+    "in": {
+      "AR": 2147483,
+      "DEF": 1,
+      "aLvl": 99,
+      "dLvl": 1
+    },
+    "out": {
+      "chance": 95
+    },
+    "note": "PD2-S12 D2Game inlined to-hit macro; instr block byte-verified at runtime (VA 0x6fcfdfe2). Vectors = faithful software exec of the verified instructions."
+  },
+  {
+    "fn": "D2_ToHitPercent",
+    "in": {
+      "AR": 1,
+      "DEF": 999999,
+      "aLvl": 1,
+      "dLvl": 99
+    },
+    "out": {
+      "chance": 5
+    },
+    "note": "PD2-S12 D2Game inlined to-hit macro; instr block byte-verified at runtime (VA 0x6fcfdfe2). Vectors = faithful software exec of the verified instructions."
+  },
+  {
+    "fn": "D2_ToHitPercent",
+    "in": {
+      "AR": 555,
+      "DEF": 555,
+      "aLvl": 1,
+      "dLvl": 1
+    },
+    "out": {
+      "chance": 50
+    },
+    "note": "PD2-S12 D2Game inlined to-hit macro; instr block byte-verified at runtime (VA 0x6fcfdfe2). Vectors = faithful software exec of the verified instructions."
+  },
+  {
+    "fn": "D2_ToHitPercent",
+    "in": {
+      "AR": 333,
+      "DEF": 777,
+      "aLvl": 17,
+      "dLvl": 3
+    },
+    "out": {
+      "chance": 51
+    },
+    "note": "PD2-S12 D2Game inlined to-hit macro; instr block byte-verified at runtime (VA 0x6fcfdfe2). Vectors = faithful software exec of the verified instructions."
+  }
+]

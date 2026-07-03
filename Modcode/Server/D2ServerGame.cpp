@@ -1,5 +1,6 @@
 #include "D2ServerGame.hpp"
 #include "../../Shared/D2TownNPCs.hpp"
+#include "../../Shared/D2Combat.hpp"
 
 // engine is declared in D2Server.cpp
 extern D2ModuleImportStrc *engine;
@@ -780,23 +781,15 @@ void D2ServerGame::UpdateMonsters()
 }
 
 /*
- *	Diablo 2 to-hit chance (percent), clamped to [5, 95]:
- *	  100 * 2 * AR/(AR+DEF) * alvl/(alvl+dlvl)
- *	(The canonical D2 attack formula; see D2Game combat.)
+ *	Diablo 2 to-hit chance (percent), clamped to [5, 95]. Faithful to D2's
+ *	inlined to-hit macro (PD2-S12 D2Game, byte-verified at runtime): the level
+ *	factor alvl/(alvl+dlvl) is applied and truncated FIRST, then 2*AR/(AR+DEF).
+ *	The earlier AR-first form here was off by +/-1 in ~20% of cases; the exact
+ *	port lives in Shared/D2Combat.hpp, proven by Tools/d2conform (tohit.json).
  */
 static int CalcHitChance(int atkAR, int atkLvl, int defDEF, int defLvl)
 {
-	if (atkAR < 1) atkAR = 1;
-	int denomAR = atkAR + defDEF;
-	if (denomAR < 1) denomAR = 1;
-	int denomLvl = atkLvl + defLvl;
-	if (denomLvl < 1) denomLvl = 1;
-
-	int chance = (200 * atkAR) / denomAR;   // 2*AR/(AR+DEF) as a percentage
-	chance = (chance * atkLvl) / denomLvl;  // * alvl/(alvl+dlvl)
-	if (chance < 5) chance = 5;
-	if (chance > 95) chance = 95;
-	return chance;
+	return D2Lib::D2_ToHitPercent(atkAR, defDEF, atkLvl, defLvl);
 }
 
 /*
