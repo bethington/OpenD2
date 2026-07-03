@@ -24,7 +24,8 @@
 #include <fstream>
 #include <sstream>
 
-#include "D2Seed.hpp"   // the port under test (Shared/)
+#include "D2Seed.hpp"     // the port under test (Shared/)
+#include "D2Combat.hpp"   // to-hit port under test (Shared/)
 
 #ifndef D2CONFORM_VECTOR_DIR
 #define D2CONFORM_VECTOR_DIR "vectors"
@@ -179,6 +180,22 @@ static bool run_case(const JVal& c, int idx, const std::string& file)
 				file.c_str(), idx, fn.c_str(), (uint32_t)in->n("seedLo"), (uint32_t)in->n("seedHi"), max, exp, got);
 		return pass;
 	}
+	else if (fn == "D2_ToHitPercent")
+	{
+		int AR   = (int)in->n("AR");
+		int DEF  = (int)in->n("DEF");
+		int aLvl = (int)in->n("aLvl");
+		int dLvl = (int)in->n("dLvl");
+		int got  = D2Lib::D2_ToHitPercent(AR, DEF, aLvl, dLvl);
+		int exp  = (int)out->n("chance");
+		if (got != exp)
+		{
+			printf("  FAIL %s[%d] %s(AR=%d,DEF=%d,aLvl=%d,dLvl=%d): expected %d got %d\n",
+				file.c_str(), idx, fn.c_str(), AR, DEF, aLvl, dLvl, exp, got);
+			return false;
+		}
+		return true;
+	}
 	else if (fn == "D2Seed_RandomInRange")
 	{
 		uint32_t lo   = (uint32_t)in->n("seedLo");
@@ -246,6 +263,7 @@ int main(int argc, char** argv)
 	{
 		// Default suite. Add new vector files here as ports are added.
 		files.push_back(std::string(D2CONFORM_VECTOR_DIR) + "/rng.json");
+		files.push_back(std::string(D2CONFORM_VECTOR_DIR) + "/tohit.json");
 	}
 
 	printf("d2conform - emulation-based conformance suite\n");

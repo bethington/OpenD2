@@ -163,6 +163,22 @@ source or a shared static lib so it tests the shipping code, not a copy.
    — that is the first slice with in-game-observable RNG behavior.
 2. **Retrofit the formula slices** — give S11 combat golden vectors once the stat
    system (Layer 2) exists; port exact character AR/defense then.
+   - **To-hit % — ✅ DONE.** Ported D2's melee to-hit into `Shared/D2Combat.hpp`
+     (`D2_ToHitPercent`), replacing S11's `CalcHitChance`, which had the wrong
+     integer truncation ORDER (AR-factor first) — off by ±1 vs the original in
+     ~20% of cases. The to-hit is an INLINED macro (no standalone function to
+     `emulate_function`); its exact instruction block was **byte-verified at
+     runtime** against the live PD2-S12 `D2Game.dll` (Ghidra VA 0x6fcfdfe2, in
+     `ProcessMonsterSkillRoll`). `Tools/d2conform/vectors/tohit.json` (25 cases)
+     is a faithful software execution of those verified instructions — the port
+     passes; the old AR-first order fails exactly the order-sensitive cases.
+   - **Live-capture tooling built:** added `write_memory`/`write_registers` to
+     the ghidra-mcp debugger server (already upstream in main, v5.15.0 #357) to
+     inject inputs and run an inlined block in-process. FINDING: this is blocked
+     for WOW64 targets — dbgeng returns `ACCESS_DENIED` when single-stepping /
+     run-controlling a thread whose 32-bit context was overwritten (the set EIP
+     isn't committed on `step`/`go`). Passive breakpoint capture during real
+     play still works and remains the path for a true live-execution oracle.
 3. **Gate the big deterministic slices from day one** — S14 treasure drops
    (`TREASURE_PickItemsFromTC` @ D2Game `0x6fcea760`, `ITEMS_GenerateItemDrop`
    0x6fc31a70) and S17–S19 DRLG. For these, "close" is worthless; build them
