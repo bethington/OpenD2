@@ -296,3 +296,46 @@ PORTS — two different safety nets, don't conflate them.
 the seed-deterministic core first (RNG → formulas → DRLG → drops). Never port
 library code (glide3x / libcrypto / bink) — use real libraries or stubs. Prove the
 vertical slice (§10 milestone) before broadening.
+
+## 15. Which binary, in what order (the per-binary drop-in strategy)
+
+Port and prove **one binary at a time**, foundation-first, and aim each toward a
+byte-compatible **drop-in replacement** the real game can load in place of the
+original. Rationale: a proven drop-in makes the *real game the test harness* — the
+strongest conformance signal there is — and it narrows scope hard (you replace one
+binary's logic and lean on the other original DLLs for everything else).
+
+**Order: `D2Common.dll` → `D2Game.dll` → `D2Client.dll`** (foundation → gameplay →
+presentation).
+
+- **`D2Common.dll` — FIRST (current focus binary).** Shared rules / data model /
+  world generation: data tables, item generation, DRLG, stat calc, RNG, inventory.
+  Everything above inherits its correctness (D2Game *and* D2Client call into it),
+  so it must be proven first. Most self-contained (no rendering/net/OS coupling) →
+  most feasible drop-in; ~100% documented; the deepest customization lever. RNG is
+  already proven (Layer 0).
+- **`D2Game.dll` — SECOND.** The server-authoritative simulation: combat, damage,
+  AI, drops, quests, skill execution, the game loop. The **highest gameplay-
+  customization ceiling** — to change how the game plays, you change D2Game — but
+  it cannot be verified without a correct D2Common underneath it.
+- **`D2Client.dll` — LAST.** Presentation: rendering, HUD, UI, input, automap.
+  Hardest (coupled to the D2gfx/Direct3D/Glide backends); mostly visual → verify by
+  playing, not by vectors.
+
+**Drop-in / proxy-forwarding technique** (makes it incremental + real-game tested):
+build the OpenD2 DLL exporting EVERY original ordinal; for functions not yet
+ported, FORWARD to the original (e.g. `D2Common_orig.dll`); for ported+proven
+functions, run OpenD2 code. Ship a working drop-in from day one (100% forwarded)
+and flip functions one at a time, **testing each in the LIVE game** — the real
+`Game.exe` + the other original DLLs are the harness. A binary at 100%
+ported+proven = a complete drop-in replacement. The fun-doc coverage board is
+tracked *per binary* (fun-doc already scopes work by `--binary`), so "% of this
+binary's exports ported+proven" is the burn-down.
+
+**ABI lock-in (honest caveat):** a drop-in must match the original's export
+ordinals, calling conventions, and **byte-exact struct layouts** (the other
+original DLLs share those structs) — so it is x86-Windows-only: a *verification
+vehicle + Windows deliverable*, not the portable/ARM product. Reconcile by keeping
+the game LOGIC portable (the `Shared/` ports) and compiling it two ways — the x86
+drop-in DLL for live-game verification, and the portable OpenD2 engine for
+ARM/cross-platform. Same proven functions feed both.

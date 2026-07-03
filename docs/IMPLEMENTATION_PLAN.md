@@ -40,6 +40,13 @@ Per-function *status* (documented / ported / proven) now lives in the fun-doc
 strategy. The ✅ DONE markers below are the phase-level record; the dashboard is
 the live per-function truth.
 
+**Binary order.** The conformable core is tackled **one binary at a time,
+foundation-first: `D2Common.dll` → `D2Game.dll` → `D2Client.dll`**, each driven
+toward a byte-compatible drop-in replacement — see
+[EMULATION_CONFORMANCE_PLAN.md](EMULATION_CONFORMANCE_PLAN.md) §15. The slice list
+below (a feature/experience sequence) and the binary order are complementary: a
+slice pulls in whatever functions it needs from the current focus binary.
+
 ---
 
 ## Phase 1 — Animated world & simulation foundations (S03–S07)
