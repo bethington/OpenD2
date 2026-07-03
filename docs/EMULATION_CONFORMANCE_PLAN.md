@@ -339,3 +339,40 @@ vehicle + Windows deliverable*, not the portable/ARM product. Reconcile by keepi
 the game LOGIC portable (the `Shared/` ports) and compiling it two ways — the x86
 drop-in DLL for live-game verification, and the portable OpenD2 engine for
 ARM/cross-platform. Same proven functions feed both.
+
+## 16. The D2MOO integration (don't build the drop-in from scratch)
+
+**[D2MOO](https://github.com/ThePhrozenKeep/D2MOO)** — fork at `bethington/D2MOO`,
+cloned at `c:\Users\benam\source\cpp\D2MOO` — is an MIT-licensed, byte-compatible
+reimplementation of the D2 DLLs that already provides the drop-in vehicle:
+- Byte-exact struct definitions with compile-time `static_assert` layout checks —
+  the ABI foundation.
+- Reimplemented **D2Common** (73 cpp: Units, DataTbls, DRLG, Path, Collision) +
+  partial D2Game. Logic is 1.10f-derived.
+- The **D2.Detours per-ordinal patching** framework (`GetPatchAction()` →
+  `FunctionReplaceOriginalByPatch` / `...ByOriginal` / `Ignore`) — *this is* the
+  proxy-forwarding drop-in mechanism (§15), already built.
+- A **complete 1.13c ordinal map** (`D2Common.1.13c.def`, 1,211 exports) + a 1.13c
+  patch dir + a `build-1.13c` config. The tedious ordinal-reversing is done.
+- doctest unit tests + static struct-layout tests.
+
+**What D2MOO lacks — and what our factory supplies:** automated conformance against
+a *specific target binary*. D2MOO's logic is 1.10f-derived; for 1.13c/PD2-S12 some
+functions differ, and PD2's own changes aren't there. Our in-process
+`call_function` oracle mints ground-truth vectors from the REAL PD2-S12 binary and
+proves each D2MOO function matches — the piece D2MOO doesn't have.
+
+**The unified loop** (per D2Common ordinal): mint PD2-S12 vectors via
+`call_function` → run D2MOO's implementation against them → match → flip the
+D2.Detours patch to use D2MOO's code, test in the live PD2 game (a proven-conformant
+drop-in function); diverge → fix D2MOO's 1.13c code, re-verify. The fun-doc coverage
+board tracks *"% of D2Common's 1,211 ordinals proven-conformant vs PD2-S12."*
+
+**PROVEN 2026-07-03:** D2MOO's real `SEED_RollLimitedRandomNumber` (`D2Seed.h`) is
+bit-exact with the PD2-S12 `D2Seed_Random` vectors (14/14) — the first
+D2MOO-vs-PD2-S12 conformance win, validating the loop.
+
+**Three tracks, one proven-logic source:** D2MOO = the x86-Windows drop-in DLL
+(loads in the real `Game.exe`); OpenD2 = the portable/ARM engine; the conformance
+factory proves both against PD2-S12. The conformance capability is contributable
+back to upstream D2MOO (MIT).
