@@ -352,8 +352,16 @@ reimplementation of the D2 DLLs that already provides the drop-in vehicle:
 - The **D2.Detours per-ordinal patching** framework (`GetPatchAction()` →
   `FunctionReplaceOriginalByPatch` / `...ByOriginal` / `Ignore`) — *this is* the
   proxy-forwarding drop-in mechanism (§15), already built.
-- A **complete 1.13c ordinal map** (`D2Common.1.13c.def`, 1,211 exports) + a 1.13c
-  patch dir + a `build-1.13c` config. The tedious ordinal-reversing is done.
+- A `D2Common.1.13c.def` (1,211 exports) + a 1.13c patch dir + a `build-1.13c`
+  config. **⚠️ CORRECTION (2026-07-04): its ordinals are SCRAMBLED, not done.**
+  Function-identity decompilation proved D2MOO's `.def` ordinals do not match the
+  real PD2-S12 export table for either D2Common or D2Game (e.g. `.def`
+  `GameTileToClient@10110` is really `ITEMS_CheckItemTypeFilter`; the real
+  `GameTileToClient` is `@10375`). The *names* are broadly right (D2MOO has real
+  implementation coverage) but the ordinal *wiring* is untrustworthy. Nothing may
+  be treated as verified until the harness proves it — see §17. Every 1.13c
+  D2.Detours patch currently defaults to safe passthrough (0 live), which is why
+  this hasn't shipped as a bug.
 - doctest unit tests + static struct-layout tests.
 
 **What D2MOO lacks — and what our factory supplies:** automated conformance against
@@ -376,3 +384,116 @@ D2MOO-vs-PD2-S12 conformance win, validating the loop.
 (loads in the real `Game.exe`); OpenD2 = the portable/ARM engine; the conformance
 factory proves both against PD2-S12. The conformance capability is contributable
 back to upstream D2MOO (MIT).
+
+## 17. Automated ordinal matching (scaling the burn-down)
+
+**Why.** D2MOO ships ~1,211 D2Common functions (plus D2Game, etc.) with correct
+*names* but *scrambled ordinals* (§16 correction). Hand-matching each one — decompile
+the real function, compare behavior, assign the ordinal — is how the coord family
+(5 functions) and RNG were proven, but it does not scale to ~1,900 exports across
+the modules. We now hold two *callable* oracles plus Ghidra's binary-diff
+primitives; combining them turns the slog into a tiered pipeline where each cheap
+tier narrows candidates for the next expensive one.
+
+**Problem statement.** For each D2MOO symbol `F_moo` (name known, real ordinal
+wrong/unknown), find the PD2-S12 export ordinal whose function is *behaviorally
+identical*. Emit a regenerated `.def` assigning each D2MOO symbol its **verified**
+ordinal — and because it uses D2MOO's *own* symbol names, that `.def` actually links
+(unlike `conformance/corrected_defs/`, which used PD2/Ghidra names and failed
+1165/1172 at link time).
+
+**The two oracles.**
+- *D2MOO side* — link D2MOO's compiled `D2Common.dll` (via `D2CommonTests`/doctest);
+  call any exported symbol *by name* with chosen inputs.
+- *PD2-S12 side* — the in-process `call_function` oracle (Mode 3); call any ordinal's
+  address in the live binary with chosen inputs.
+
+### Tier 0 — Structural fingerprint index (static, no execution)
+
+Load **both** D2MOO's *own* compiled `D2Common.dll` **and** PD2-S12's `D2Common.dll`
+into Ghidra. Fingerprint every function in each via existing ghidra-mcp primitives
+(`get_bulk_function_hashes`, `find_similar_functions_fuzzy`, `bulk_fuzzy_match`):
+basic-block/instruction counts, the immediate-constant set (esp. "magic" values like
+the LCG multiplier `0x6AC690C5`), call-graph neighborhood, distinctive opcodes
+(`IDIV`/`SAR`/SSE), arg count + calling convention. D2MOO's DLL carries its symbol
+names, so a structural match yields `D2MOO_name → PD2_address → PD2_ordinal`
+directly. **This is BinDiff between a build you control and the target** — a
+well-trodden technique (BinDiff/Diaphora), not new research.
+
+### Tier 1 — Structural candidate proposal
+
+Fuzzy-match D2MOO functions ↔ PD2 functions. Distinctive functions (unique constant,
+unique call-graph position) resolve *uniquely* here. Output per D2MOO symbol: a
+ranked candidate-ordinal list (usually 1, sometimes a few). This prunes the
+all-pairs space (1,211 × 1,172 ≈ 1.4M) to a handful each — the pruning is what makes
+Tier 2 affordable.
+
+### Tier 2 — Behavioral confirmation (the Oracle) — the **PROVEN** gate
+
+For candidates that are **leaf/scalar** (scalar in → scalar out: RNG, coord, to-hit,
+damage/defense/block, table math — identified by a signature with no pointer args):
+generate *N* diverse input vectors, call `F_moo` (test harness) and the candidate PD2
+ordinal (`call_function`), and require **bit-exact** across all *N*. Bit-exact ⇒
+**PROVEN**. This is the only tier that authorizes flipping a `.def` ordinal to live
+(`FunctionReplaceOriginalByPatch`). It also catches structural false-positives (two
+same-shape getters) for the scalar set.
+
+**Runtime constraint (verified 2026-07-04):** the two sides of the comparison run
+in DIFFERENT hosts, because D2's DLLs cannot be loaded standalone. A minimal
+`LoadLibraryEx` of PD2's `D2Common.dll` (or even the base `Fog.dll`) fails with
+`err=1114 ERROR_DLL_INIT_ROUTINE_FAILED` — the `DllMain`s depend on the game's
+bootstrap. So:
+- **PD2 side** — must call via the in-process `call_function` oracle in the
+  *running* PD2 `Game.exe` (Mode 3). No game ⇒ no PD2 fingerprints.
+- **D2MOO side** — call D2MOO's functions from a test harness that *statically
+  links* the compiled `D2Common` (as `D2CommonTests` does) — this is game-free.
+  (D2MOO's own DLL likely fails standalone too, for the same reason.)
+The driver therefore: (1) game-free — generate inputs + capture D2MOO fingerprints
+via the linked harness; (2) game-required — capture PD2 candidate fingerprints via
+the oracle; (3) match bit-exact. The `d2conform` / `D2CommonTests` harness already
+does the D2MOO-side call + compare for the coord family and RNG — the new work is
+input generation, candidate iteration, and joining the two fingerprint sets.
+
+### Tier 3 — Adjudication for the tail
+
+Most of D2Common takes **pointers** (`UnitAny*`, `Room*`, `StatList*`) and cannot be
+fuzzed with random inputs (they need valid struct graphs). These rest on Tier-1
+structural confidence only → labeled **STRUCTURAL**, never auto-live. Ambiguous or
+unmatched functions fall to LLM-assisted proposal (names + plate comments +
+decompilation) then manual confirm — today's process, but applied only to the
+residual, not all 1,900.
+
+### Confidence labels (drive the go-live rule)
+
+| Label | Basis | May flip `.def` ordinal to live? |
+|---|---|---|
+| **PROVEN** | Tier 2 bit-exact | ✅ yes |
+| **STRUCTURAL** | Tier 1 BinDiff, unconfirmed | ❌ passthrough until proven |
+| **AMBIGUOUS / UNMATCHED** | needs manual work | ❌ |
+
+This *is* the "no ordinal goes live without a passing conformance test" gate,
+mechanized. The fun-doc coverage board tracks `% PROVEN / STRUCTURAL / UNMATCHED` per
+binary.
+
+### Honest limits
+
+- The clean, fully-**PROVEN** win is the scalar-leaf subset (Layers 0/3) — which is
+  also the highest gameplay value. Pointer-heavy functions get *structural*
+  confidence only; behavioral proof there needs struct-graph construction (real
+  future work, materially harder).
+- Tier-2 throughput is bounded by `call_function` (live thread hijack) speed — run it
+  only on Tier-1-narrowed candidates, batched, never all-pairs.
+- Structural matching can false-positive on trivially-similar functions; Tier 2 kills
+  those for scalars, and field-offset in the decompile disambiguates pointer getters.
+
+### Build order
+
+1. Load D2MOO's compiled `D2Common.dll` into Ghidra beside PD2-S12's; wire the fuzzy
+   tools into a batch matcher → emit Tier-0/1 candidate lists + confidence.
+2. A Tier-2 driver joining `D2CommonTests`-callable symbols with `call_function`:
+   input-gen + bit-compare, seeded from the coord/RNG functions already PROVEN (use
+   them as ground-truth regression anchors for the matcher itself).
+3. Emit the linkable `.def` + the coverage report; feed the board.
+
+Tiers 0–1 are generic "BinDiff my build against the target binary" — reusable beyond
+D2 and aligned with the ghidra-mcp generic-improvements directive.
