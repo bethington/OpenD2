@@ -2,6 +2,7 @@
 #include "GraphicsManager.hpp"
 #include "Palette.hpp"
 #include "DCC.hpp"
+#include "DC6.hpp"
 #include "Logging.hpp"
 #include "../Shared/D2DebugLog.hpp"
 #include "imgui.h"
@@ -10,6 +11,14 @@
 #include <cstdio>
 #include <cmath>
 #include <vector>
+
+#ifdef _WIN32
+#include <direct.h>
+#define MKDIR(path) _mkdir(path)
+#else
+#include <sys/stat.h>
+#define MKDIR(path) mkdir(path, 0755)
+#endif
 
 // From Input_Allegro.cpp
 extern bool g_showImGuiOverlay;
@@ -145,7 +154,89 @@ bool Renderer_Allegro::ResolvePNGPath(const char *basePath, const char *dc6Path,
 //	Bitmap Cache
 //
 
-ALLEGRO_BITMAP *Renderer_Allegro::LoadOrGetBitmap(const char *pngPath)
+// Creates every directory component of a file path except the file itself
+// (matches Tools/DC6Converter/dc6_to_png.cpp's MakeDirs), so al_save_bitmap
+// can write into a subtree that doesn't exist yet on disk.
+static void MakeDirsForFile(const char *path)
+{
+	char tmp[1024];
+	snprintf(tmp, sizeof(tmp), "%s", path);
+	for (char *p = tmp + 1; *p; p++)
+	{
+		if (*p == '/' || *p == '\\')
+		{
+			char sep = *p;
+			*p = '\0';
+			MKDIR(tmp);
+			*p = sep;
+		}
+	}
+}
+
+// Decodes one DC6 frame directly (palette-indexed -> ABGR) without going
+// through a pre-converted PNG. Same conversion the proven-working
+// dc6_to_png.exe and DCC_DecodeCallback use: pal.dat/pl2-derived palette
+// stores BGR, index 0 is transparent.
+static ALLEGRO_BITMAP *DecodeDC6FrameToBitmap(const char *dc6Path, int direction, int frame, D2Palette *pal)
+{
+	DC6Image image;
+	DC6::LoadImage(dc6Path, &image);
+
+	if ((DWORD)direction >= image.header.dwDirections || (DWORD)frame >= image.header.dwFrames)
+	{
+		DC6::UnloadImage(&image);
+		return nullptr;
+	}
+
+	DWORD width = 0, height = 0, offX = 0, offY = 0;
+	DC6::PollFrame(&image, direction, frame, &width, &height, &offX, &offY);
+
+	size_t numPixels = 0;
+	BYTE *pixels = DC6::GetPixelsAtFrame(&image, direction, frame, &numPixels);
+
+	if (width == 0 || height == 0 || pixels == nullptr)
+	{
+		DC6::UnloadImage(&image);
+		return nullptr;
+	}
+
+	ALLEGRO_BITMAP *bmp = al_create_bitmap((int)width, (int)height);
+	if (!bmp)
+	{
+		DC6::UnloadImage(&image);
+		return nullptr;
+	}
+
+	ALLEGRO_LOCKED_REGION *lr = al_lock_bitmap(bmp, ALLEGRO_PIXEL_FORMAT_ABGR_8888, ALLEGRO_LOCK_WRITEONLY);
+	if (lr)
+	{
+		for (DWORD py = 0; py < height; py++)
+		{
+			uint32_t *dst = (uint32_t *)((char *)lr->data + py * lr->pitch);
+			for (DWORD px = 0; px < width; px++)
+			{
+				BYTE idx = pixels[py * width + px];
+				if (idx == 0 || !pal)
+				{
+					dst[px] = 0x00000000; // transparent
+				}
+				else
+				{
+					BYTE b = (*pal)[idx][0]; // pal.dat/pl2 stores BGR
+					BYTE g = (*pal)[idx][1];
+					BYTE r = (*pal)[idx][2];
+					dst[px] = 0xFF000000 | (b << 16) | (g << 8) | r; // ABGR
+				}
+			}
+		}
+		al_unlock_bitmap(bmp);
+	}
+
+	DC6::UnloadImage(&image);
+	return bmp;
+}
+
+ALLEGRO_BITMAP *Renderer_Allegro::LoadOrGetBitmap(const char *pngPath, const char *dc6Path, int direction, int frame)
 {
 	if (!pngPath)
 		return nullptr;
@@ -155,6 +246,22 @@ ALLEGRO_BITMAP *Renderer_Allegro::LoadOrGetBitmap(const char *pngPath)
 		return it->second;
 
 	ALLEGRO_BITMAP *bmp = al_load_bitmap(pngPath);
+	if (!bmp && dc6Path)
+	{
+		// No pre-converted PNG for this asset set (e.g. a fresh basepath like
+		// a PD2-S12 install that only has the original MPQ-packed DC6 data,
+		// not OpenD2's own bundled data/ folder's PNG cache). Decode the DC6
+		// frame live instead of failing -- matches how the real client has
+		// always worked (it never pre-converts to PNG at all), and lets
+		// OpenD2 run against any asset set without an out-of-band conversion
+		// pass. Cache the result to disk so future loads take the fast path.
+		bmp = DecodeDC6FrameToBitmap(dc6Path, direction, frame, Pal::GetPalette(GetGlobalPalette()));
+		if (bmp)
+		{
+			MakeDirsForFile(pngPath);
+			al_save_bitmap(pngPath, bmp);
+		}
+	}
 	m_bitmapCache[pngPath] = bmp; // cache even if nullptr (avoid repeated load attempts)
 
 	return bmp;
@@ -307,7 +414,7 @@ void AllegroRenderObject::AttachTextureResource(IGraphicsReference *ref, int32_t
 	char pngPath[1024];
 	Renderer_Allegro::ResolvePNGPath(m_pRenderer->GetBasePath(), srcPath, 0, frame, 1, pngPath, sizeof(pngPath));
 
-	m_texture = m_pRenderer->LoadOrGetBitmap(pngPath);
+	m_texture = m_pRenderer->LoadOrGetBitmap(pngPath, srcPath, 0, frame);
 	if (!m_texture)
 		return;
 
@@ -382,7 +489,7 @@ void AllegroRenderObject::AttachCompositeTextureResource(IGraphicsReference *ref
 		Renderer_Allegro::ResolvePNGPath(m_pRenderer->GetBasePath(), srcPath,
 			0, startFrame + i, 1, pngPath, sizeof(pngPath));
 
-		ALLEGRO_BITMAP *frameBmp = m_pRenderer->LoadOrGetBitmap(pngPath);
+		ALLEGRO_BITMAP *frameBmp = m_pRenderer->LoadOrGetBitmap(pngPath, srcPath, 0, startFrame + i);
 		if (frameBmp)
 		{
 			al_draw_bitmap(frameBmp, blitX, blitY, 0);
@@ -422,7 +529,7 @@ void AllegroRenderObject::AttachAnimationResource(IGraphicsReference *ref, bool 
 	Renderer_Allegro::ResolvePNGPath(m_pRenderer->GetBasePath(), srcPath,
 		0, 0, 1, pngTest, sizeof(pngTest));
 
-	ALLEGRO_BITMAP *testBmp = m_pRenderer->LoadOrGetBitmap(pngTest);
+	ALLEGRO_BITMAP *testBmp = m_pRenderer->LoadOrGetBitmap(pngTest, srcPath, 0, 0);
 
 	if (testBmp)
 	{
@@ -453,7 +560,7 @@ void AllegroRenderObject::AttachAnimationResource(IGraphicsReference *ref, bool 
 			char pngPath[1024];
 			Renderer_Allegro::ResolvePNGPath(m_pRenderer->GetBasePath(), srcPath,
 				0, i, 1, pngPath, sizeof(pngPath));
-			m_animFrames[i] = m_pRenderer->LoadOrGetBitmap(pngPath);
+			m_animFrames[i] = m_pRenderer->LoadOrGetBitmap(pngPath, srcPath, 0, i);
 
 			ref->GetGraphicsData(nullptr, i, &fw, &fh, &offX, &offY);
 			m_frameOffsetX[i] = offX;

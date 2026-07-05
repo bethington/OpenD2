@@ -154,8 +154,11 @@ public:
 	Renderer_Allegro(D2GameConfigStrc *pConfig, OpenD2ConfigStrc *pOpenConfig, ALLEGRO_DISPLAY *pDisplay);
 	~Renderer_Allegro();
 
-	// PNG loading
-	ALLEGRO_BITMAP *LoadOrGetBitmap(const char *pngPath);
+	// PNG loading. If pngPath isn't found on disk (no pre-converted PNG cache
+	// for this asset set), falls back to decoding dc6Path/direction/frame live
+	// via DC6::LoadImage + the active palette -- see DecodeDC6FrameToBitmap.
+	ALLEGRO_BITMAP *LoadOrGetBitmap(const char *pngPath, const char *dc6Path = nullptr,
+		int direction = 0, int frame = 0);
 	static bool ResolvePNGPath(const char *basePath, const char *dc6Path,
 		int direction, int frame, int numDirections, char *outPath, size_t outLen);
 

@@ -76,6 +76,20 @@ namespace DC6
 		dwFileSize = FS::Open(szPath, &pImage->f, FS_READ, true);
 
 		Log_WarnAssert(pImage->f != INVALID_HANDLE);
+		if (pImage->f == INVALID_HANDLE)
+		{
+			// File doesn't exist in the current asset set. gpReadBuffer is a
+			// static buffer never cleared between calls -- proceeding here
+			// would parse whatever a PREVIOUS successful LoadImage left in it
+			// as if it were this file's header/frames, producing a garbage
+			// image (observed: a missing UI overlay rendering as an opaque
+			// block that blotted out an otherwise-correct background). Leave
+			// pImage zeroed (already memset above) so pFrames/pPixels stay
+			// null and dwDirections/dwFrames stay 0 -- callers that already
+			// bounds-check those (GetPixelsAtFrame, PollFrame, compositing)
+			// correctly treat this as "no image" instead of drawing garbage.
+			return;
+		}
 		Log_WarnAssert(dwFileSize < DECODE_BUFFER_SIZE);
 
 		// Now comes the fun part: reading and decoding the actual thing
