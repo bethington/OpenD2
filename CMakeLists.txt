@@ -256,4 +256,38 @@ if(BUILD_TOOLS)
 		target_include_directories(dc6_to_png PRIVATE ${ALLEGRO5_INCLUDE_DIR})
 		target_link_libraries(dc6_to_png ${ALLEGRO5_LIBRARIES})
 	endif()
+
+	# d2conform - emulation-based conformance harness (no engine/Allegro deps).
+	# Replays golden vectors minted from the original binaries against the
+	# shipping ports in Shared/ (e.g. D2Seed.hpp) and asserts a bit-exact match.
+	message(STATUS "Including d2conform.exe")
+
+	add_executable(d2conform Tools/d2conform/d2conform.cpp)
+	set_target_properties(d2conform PROPERTIES OUTPUT_NAME d2conform)
+	set_target_properties(d2conform PROPERTIES LINKER_LANGUAGE CXX)
+	target_include_directories(d2conform PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Shared")
+	# Point the harness at the committed vectors regardless of run CWD.
+	target_compile_definitions(d2conform PRIVATE
+		_CRT_SECURE_NO_WARNINGS
+		D2CONFORM_VECTOR_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Tools/d2conform/vectors")
+
+	if(WIN32)
+		set_target_properties(d2conform PROPERTIES LINK_FLAGS /SUBSYSTEM:CONSOLE)
+	endif()
+
+	# Tier-2 driver stub: runs at build time when both fingerprint sets are on
+	# disk, prints "PROVEN" counts to the build log. Never fails the build:
+	# skipped entirely if Python isn't found, and the script itself always
+	# exits 0 unless invoked with --strict (CI/manual use).
+	# See EMULATION_CONFORMANCE_PLAN §17 Tier 2 for the full design.
+	find_package(Python3 COMPONENTS Interpreter QUIET)
+	if(Python3_Interpreter_FOUND)
+		add_custom_command(
+			TARGET d2conform POST_BUILD
+			COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/Tools/d2conform/tier2_driver.py"
+			WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/Tools/d2conform"
+			COMMENT "Tier-2 driver: D2MOO ↔ PD2 fingerprint cross-check"
+			VERBATIM
+		)
+	endif()
 endif()

@@ -23,6 +23,30 @@ Slice numbers S00–S10 match the references already in code comments
 `D2World.hpp:101`, `D2Client.cpp:322`). Done: **S00 skeleton, S01 token
 rendering, S02 click-to-move.**
 
+**Scope & how this fits (2026-07-03).** This is the product *roadmap* — the order
+systems get built to reach a complete, playable clone. It covers two kinds of
+work with different verification:
+
+- **Conformable core** (combat, drops, DRLG, AI, stats): ports that must match
+  the binary bit-for-bit. These are *gated* by
+  [EMULATION_CONFORMANCE_PLAN.md](EMULATION_CONFORMANCE_PLAN.md) — a slice here
+  isn't done until its port is `PROVEN` against vectors minted from the original.
+- **Presentation / engine** (rendering, HUD, menus, editor, input, Allegro):
+  verified visually/behaviourally, NOT by conformance vectors. This half lives
+  only here; the conformance plan deliberately does not govern it.
+
+Per-function *status* (documented / ported / proven) now lives in the fun-doc
+**dashboard coverage board**, not in this file, so this plan stays stable
+strategy. The ✅ DONE markers below are the phase-level record; the dashboard is
+the live per-function truth.
+
+**Binary order.** The conformable core is tackled **one binary at a time,
+foundation-first: `D2Common.dll` → `D2Game.dll` → `D2Client.dll`**, each driven
+toward a byte-compatible drop-in replacement — see
+[EMULATION_CONFORMANCE_PLAN.md](EMULATION_CONFORMANCE_PLAN.md) §15. The slice list
+below (a feature/experience sequence) and the binary order are complementary: a
+slice pulls in whatever functions it needs from the current focus binary.
+
 ---
 
 ## Phase 1 — Animated world & simulation foundations (S03–S07)

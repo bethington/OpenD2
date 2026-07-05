@@ -1,0 +1,9 @@
+[
+  {
+    "_status": "schema-only",
+    "_doc": "Treasure-class drop vectors will be appended here once the PD2 oracle is unblocked. See Tools/d2conform/drop_capture_protocol.md for the capture procedure.",
+    "fn": "ProcessTreasureClassDrop",
+    "in":  { "_placeholder": true },
+    "out": { "_placeholder": true }
+  }
+]

@@ -4,9 +4,23 @@ A methodology plan for building OpenD2 as a *provably faithful* Diablo 2
 reimplementation (PD2-S12 / 1.13c base) by validating each port against the
 original binaries as an executable oracle.
 
-This is the companion to [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md): that
-file lists *what* to build slice by slice; this one defines *how* to prove each
-slice matches the original.
+**How the planning docs fit together (read this first):**
+
+- **[IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md)** — the product *roadmap*:
+  what to build next and in what order to reach a complete, playable clone. It
+  sequences BOTH the conformable core (combat, drops, DRLG, AI) and the
+  presentation/engine half (rendering, HUD, menus, editor, input) that this plan
+  deliberately does not govern.
+- **This document** — the *method + machinery*: how each conformable slice is
+  proven bit-identical to the PD2-S12 binary, and the tooling that executes that
+  at scale (§13–§14).
+- **The fun-doc dashboard / coverage board** — the *live state*: where each
+  function stands right now (documented / ported / proven). Per-function status
+  lives there, not in these docs, so the plans stay stable strategy.
+
+The core thesis (below) is that **porting a function IS how its analysis gets
+verified**: a port that passes vectors minted from the binary proves the
+decompilation was right; a failing port means the analysis or the port is wrong.
 
 ---
 
@@ -40,7 +54,7 @@ the guesses with verified ports.
   match bit-for-bit or the experience diverges. These are simultaneously the
   highest-risk to approximate and the highest-value to prove.
 
-## 3. Three oracle modes
+## 3. Four oracle modes
 
 1. **Static emulation** — Ghidra MCP `emulate_function`. Run a self-contained
    function with controlled register/memory inputs. Best for leaf functions:
@@ -49,10 +63,18 @@ the guesses with verified ports.
    `C:\Diablo2`, set breakpoints, `debugger_trace_function`). Captures real
    inputs/outputs for functions too entangled to emulate in isolation (deep
    struct pointers, global state). Best for validating whole flows.
-3. **Golden vectors** — freeze captured `(input, output)` tuples from either mode
-   into repo-checked fixtures. Unit tests replay them, so the suite runs **with
-   no Ghidra attached**. Ghidra mints/expands vectors; it is not a test-time
-   dependency.
+3. **In-process invocation (game-control harness)** — the debugger CALLS a
+   documented function directly in the live process with chosen inputs (set up the
+   calling convention, point EIP at the function, breakpoint the return, read the
+   result + output memory), then restores state. Generates oracles for ANY
+   function — entangled or not — with NO manual play, and sidesteps the WOW64
+   `emulate_function` limit. A ghidra-mcp debugger feature (built 2026-07-03). The
+   same harness reads/writes live game state to set up scenarios and understand
+   behavior. See the `reference-debugger-sim-runs` memory.
+4. **Golden vectors** — freeze captured `(input, output)` tuples from any mode
+   above into repo-checked fixtures. Unit tests replay them, so the suite runs
+   **with no Ghidra attached**. Ghidra mints/expands vectors; it is not a
+   test-time dependency.
 
 ## 4. Layered architecture (build bottom-up, gate each layer on conformance)
 
@@ -149,16 +171,50 @@ source or a shared static lib so it tests the shipping code, not a copy.
 
 ## 9. Retrofit path from the current state (S00–S11 done)
 
-1. **Land Layer 0 now** — port the exact `SEED_*` RNG (replacing the stand-in
-   LCG in `D2ServerGame::ServerRand`) and stand up `Tools/d2conform` on it. The
-   RNG is the ideal first vector: pure, foundational, trivially verifiable. This
-   makes the method concrete rather than theoretical.
+1. **Land Layer 0** — ✅ DONE. Ported the exact `SEED_*` RNG into
+   `Shared/D2Seed.hpp` (faithful `newSeed = low32*0x6AC690C5 + high32`, power-of-
+   two mask vs modulo, signed inclusive-range with overflow guard) and stood up
+   `Tools/d2conform`, which replays 20 golden vectors minted from the PD2-S12
+   binary via Ghidra `emulate_function` (result via EAX; new-seed high dword via
+   EDX on the pow2 path) and asserts a bit-exact match — **20/20 pass**. A
+   negative test (restoring the old formula) fails 17/20, confirming the gate has
+   teeth. This also **fixed a real faithfulness bug**: the previous
+   `D2Lib::srand` computed `(hi+MAGIC)*lo` (a spurious `hi*lo` term) and
+   `D2Lib::srrand` used an exclusive `max-min` range. Follow-up: rewire
+   `D2ServerGame::ServerRand` (and per-unit seeds) onto these faithful functions
+   — that is the first slice with in-game-observable RNG behavior.
 2. **Retrofit the formula slices** — give S11 combat golden vectors once the stat
    system (Layer 2) exists; port exact character AR/defense then.
-3. **Gate the big deterministic slices from day one** — S14 treasure drops
-   (`TREASURE_PickItemsFromTC` @ D2Game `0x6fcea760`, `ITEMS_GenerateItemDrop`
-   0x6fc31a70) and S17–S19 DRLG. For these, "close" is worthless; build them
-   conformance-first.
+   - **To-hit % — ✅ DONE.** Ported D2's melee to-hit into `Shared/D2Combat.hpp`
+     (`D2_ToHitPercent`), replacing S11's `CalcHitChance`, which had the wrong
+     integer truncation ORDER (AR-factor first) — off by ±1 vs the original in
+     ~20% of cases. The to-hit is an INLINED macro (no standalone function to
+     `emulate_function`); its exact instruction block was **byte-verified at
+     runtime** against the live PD2-S12 `D2Game.dll` (Ghidra VA 0x6fcfdfe2, in
+     `ProcessMonsterSkillRoll`). `Tools/d2conform/vectors/tohit.json` (25 cases)
+     is a faithful software execution of those verified instructions — the port
+     passes; the old AR-first order fails exactly the order-sensitive cases.
+   - **Live-capture tooling built:** added `write_memory`/`write_registers` to
+     the ghidra-mcp debugger server (already upstream in main, v5.15.0 #357) to
+     inject inputs and run an inlined block in-process. FINDING: this is blocked
+     for WOW64 targets — dbgeng returns `ACCESS_DENIED` when single-stepping /
+     run-controlling a thread whose 32-bit context was overwritten (the set EIP
+     isn't committed on `step`/`go`). Passive breakpoint capture during real
+     play still works and remains the path for a true live-execution oracle.
+3. **Gate the big deterministic slices from day one** — S14 treasure drops and
+   S17–S19 DRLG. For these, "close" is worthless; build them conformance-first.
+   - **Live drop capture PROVEN (2026-07-03).** The real monster-drop path is
+     `ProcessTreasureClassDrop` @ D2Game `0x6fc32380` (vanilla, still live under
+     PD2 — not overridden), reached via `ITEMS_GenerateItemDrop` `0x6fc31a70`
+     (nMode=4). `TREASURE_PickItemsFromTC` `0x6fcea760` is a chest/init path, not
+     monster drops. Attaching the ghidra-mcp debugger to the running PD2 game
+     (see `reference_debugger_sim_runs` memory) and breakpointing
+     `ProcessTreasureClassDrop`, we captured real oracles off Fallen kills: the
+     per-monster 64-bit RNG seed (`pSourceUnit+0x20`) that drives the drop — the
+     same LCG proved in Layer 0 — plus the treasure-class struct bytes. This
+     confirms drops are conformance-capturable from the live binary. Still TODO
+     for a full golden vector: capture the OUTPUT items (with `pOutputArray`=0 the
+     items are created directly in-world) and build the port to assert against.
 
 ## 10. Milestone that proves it works
 
@@ -185,3 +241,259 @@ Conformance where it is cheap and the cost of being wrong is high — **RNG →
 formulas → DRLG → drops**. Visual and behavioral verification everywhere else.
 Not conformance-everywhere dogma; a scalpel aimed at the seed-deterministic core
 that makes Diablo 2 *Diablo 2*.
+
+## 13. The conformance factory (tooling)
+
+The method above is executed by a concrete toolchain — the "factory" in the
+`ghidra-mcp` repo — kept decoupled from OpenD2 (the "product"). OpenD2 ships only
+its own code + committed vectors; the factory's state stays in `ghidra-mcp`.
+
+- **Ghidra = source of truth for per-function state.** Four function tags carry
+  the conformance lifecycle: `ANALYZED_RUNTIME` (verified against the live
+  running process), `ORACLE` (mints / can mint golden vectors), `PORTED` (a live
+  OpenD2 equivalent exists), `PROVEN` (that port passes its vectors). Queryable,
+  scalable to ~10k functions, visible in CodeBrowser.
+- **Bidirectional links.** A Ghidra `@OPEND2 path=… symbol=…` comment points at
+  the port; the OpenD2 source carries the reverse
+  `@PD2S12 Module!Symbol @ 0xADDR` marker. The OpenD2 markers are the link source
+  of truth (grep-able, in sync with committed code).
+- **Live-capture oracle (unblocked 2026-07-03).** Mode 2 (live tracing) now
+  works: attach the ghidra-mcp debugger to the running PD2 game with exception
+  pass-through + the window focused, breakpoint the real function, read
+  inputs→outputs. Proven on the RNG and on `ProcessTreasureClassDrop` drop rolls.
+  See the `reference-debugger-sim-runs` memory.
+- **The workbench dashboard.** fun-doc's dashboard has a Conformance tab: an
+  implementation-coverage board (ported/proven per binary) + a side-by-side view
+  (PD2-S12 assembly │ decompiled pseudocode │ live OpenD2 port) for any linked
+  function. Headlessly testable (Flask test client) and browser-testable
+  (Playwright).
+- **Protection.** Conformance-tagged functions are excluded from the auto-doc
+  selector so a cheap worker can never overwrite a hand-verified plate.
+
+## 14. The document → port → prove pipeline
+
+fun-doc already runs Stage-1 workers that DOCUMENT a function in Ghidra (static
+analysis, cheap models like MiniMax, scored 0–100 %, supervised). The conformance
+method extends this into a gated pipeline:
+
+1. **Document** (Stage 1, existing) — name / type / plate / struct the function.
+2. **Port** (Stage 2) — draft the OpenD2 equivalent, bottom-up (leaves first).
+3. **Prove** (the gate) — mint vectors from the binary (static emulation or live
+   capture), run the conformance test. `PROVEN` is applied ONLY on green.
+
+**PROVEN is a gate, not a label.** A port with no passing vector is a hypothesis,
+not verification. Never merge or tag an unproven port. A cheap model may DRAFT a
+port, but the vector gate — not the model — decides correctness. Weak vectors give
+false confidence, so fuzz the input space broadly and include the edge cases the
+decompiler flags (0, powers of two, overflow guards).
+
+**Supervisor stays in the loop at the PROVE step** (vector failures, ambiguous
+ports, harness gaps), not the draft step. The dashboard's dual tests (headless
+data + Playwright UI) verify the TOOLING; the conformance vectors verify the
+PORTS — two different safety nets, don't conflate them.
+
+**Prioritization = conformance-cheapness × game-value.** Pure leaf functions in
+the seed-deterministic core first (RNG → formulas → DRLG → drops). Never port
+library code (glide3x / libcrypto / bink) — use real libraries or stubs. Prove the
+vertical slice (§10 milestone) before broadening.
+
+## 15. Which binary, in what order (the per-binary drop-in strategy)
+
+Port and prove **one binary at a time**, foundation-first, and aim each toward a
+byte-compatible **drop-in replacement** the real game can load in place of the
+original. Rationale: a proven drop-in makes the *real game the test harness* — the
+strongest conformance signal there is — and it narrows scope hard (you replace one
+binary's logic and lean on the other original DLLs for everything else).
+
+**Order: `D2Common.dll` → `D2Game.dll` → `D2Client.dll`** (foundation → gameplay →
+presentation).
+
+- **`D2Common.dll` — FIRST (current focus binary).** Shared rules / data model /
+  world generation: data tables, item generation, DRLG, stat calc, RNG, inventory.
+  Everything above inherits its correctness (D2Game *and* D2Client call into it),
+  so it must be proven first. Most self-contained (no rendering/net/OS coupling) →
+  most feasible drop-in; ~100% documented; the deepest customization lever. RNG is
+  already proven (Layer 0).
+- **`D2Game.dll` — SECOND.** The server-authoritative simulation: combat, damage,
+  AI, drops, quests, skill execution, the game loop. The **highest gameplay-
+  customization ceiling** — to change how the game plays, you change D2Game — but
+  it cannot be verified without a correct D2Common underneath it.
+- **`D2Client.dll` — LAST.** Presentation: rendering, HUD, UI, input, automap.
+  Hardest (coupled to the D2gfx/Direct3D/Glide backends); mostly visual → verify by
+  playing, not by vectors.
+
+**Drop-in / proxy-forwarding technique** (makes it incremental + real-game tested):
+build the OpenD2 DLL exporting EVERY original ordinal; for functions not yet
+ported, FORWARD to the original (e.g. `D2Common_orig.dll`); for ported+proven
+functions, run OpenD2 code. Ship a working drop-in from day one (100% forwarded)
+and flip functions one at a time, **testing each in the LIVE game** — the real
+`Game.exe` + the other original DLLs are the harness. A binary at 100%
+ported+proven = a complete drop-in replacement. The fun-doc coverage board is
+tracked *per binary* (fun-doc already scopes work by `--binary`), so "% of this
+binary's exports ported+proven" is the burn-down.
+
+**ABI lock-in (honest caveat):** a drop-in must match the original's export
+ordinals, calling conventions, and **byte-exact struct layouts** (the other
+original DLLs share those structs) — so it is x86-Windows-only: a *verification
+vehicle + Windows deliverable*, not the portable/ARM product. Reconcile by keeping
+the game LOGIC portable (the `Shared/` ports) and compiling it two ways — the x86
+drop-in DLL for live-game verification, and the portable OpenD2 engine for
+ARM/cross-platform. Same proven functions feed both.
+
+## 16. The D2MOO integration (don't build the drop-in from scratch)
+
+**[D2MOO](https://github.com/ThePhrozenKeep/D2MOO)** — fork at `bethington/D2MOO`,
+cloned at `c:\Users\benam\source\cpp\D2MOO` — is an MIT-licensed, byte-compatible
+reimplementation of the D2 DLLs that already provides the drop-in vehicle:
+- Byte-exact struct definitions with compile-time `static_assert` layout checks —
+  the ABI foundation.
+- Reimplemented **D2Common** (73 cpp: Units, DataTbls, DRLG, Path, Collision) +
+  partial D2Game. Logic is 1.10f-derived.
+- The **D2.Detours per-ordinal patching** framework (`GetPatchAction()` →
+  `FunctionReplaceOriginalByPatch` / `...ByOriginal` / `Ignore`) — *this is* the
+  proxy-forwarding drop-in mechanism (§15), already built.
+- A `D2Common.1.13c.def` (1,211 exports) + a 1.13c patch dir + a `build-1.13c`
+  config. **⚠️ CORRECTION (2026-07-04): its ordinals are SCRAMBLED, not done.**
+  Function-identity decompilation proved D2MOO's `.def` ordinals do not match the
+  real PD2-S12 export table for either D2Common or D2Game (e.g. `.def`
+  `GameTileToClient@10110` is really `ITEMS_CheckItemTypeFilter`; the real
+  `GameTileToClient` is `@10375`). The *names* are broadly right (D2MOO has real
+  implementation coverage) but the ordinal *wiring* is untrustworthy. Nothing may
+  be treated as verified until the harness proves it — see §17. Every 1.13c
+  D2.Detours patch currently defaults to safe passthrough (0 live), which is why
+  this hasn't shipped as a bug.
+- doctest unit tests + static struct-layout tests.
+
+**What D2MOO lacks — and what our factory supplies:** automated conformance against
+a *specific target binary*. D2MOO's logic is 1.10f-derived; for 1.13c/PD2-S12 some
+functions differ, and PD2's own changes aren't there. Our in-process
+`call_function` oracle mints ground-truth vectors from the REAL PD2-S12 binary and
+proves each D2MOO function matches — the piece D2MOO doesn't have.
+
+**The unified loop** (per D2Common ordinal): mint PD2-S12 vectors via
+`call_function` → run D2MOO's implementation against them → match → flip the
+D2.Detours patch to use D2MOO's code, test in the live PD2 game (a proven-conformant
+drop-in function); diverge → fix D2MOO's 1.13c code, re-verify. The fun-doc coverage
+board tracks *"% of D2Common's 1,211 ordinals proven-conformant vs PD2-S12."*
+
+**PROVEN 2026-07-03:** D2MOO's real `SEED_RollLimitedRandomNumber` (`D2Seed.h`) is
+bit-exact with the PD2-S12 `D2Seed_Random` vectors (14/14) — the first
+D2MOO-vs-PD2-S12 conformance win, validating the loop.
+
+**Three tracks, one proven-logic source:** D2MOO = the x86-Windows drop-in DLL
+(loads in the real `Game.exe`); OpenD2 = the portable/ARM engine; the conformance
+factory proves both against PD2-S12. The conformance capability is contributable
+back to upstream D2MOO (MIT).
+
+## 17. Automated ordinal matching (scaling the burn-down)
+
+**Why.** D2MOO ships ~1,211 D2Common functions (plus D2Game, etc.) with correct
+*names* but *scrambled ordinals* (§16 correction). Hand-matching each one — decompile
+the real function, compare behavior, assign the ordinal — is how the coord family
+(5 functions) and RNG were proven, but it does not scale to ~1,900 exports across
+the modules. We now hold two *callable* oracles plus Ghidra's binary-diff
+primitives; combining them turns the slog into a tiered pipeline where each cheap
+tier narrows candidates for the next expensive one.
+
+**Problem statement.** For each D2MOO symbol `F_moo` (name known, real ordinal
+wrong/unknown), find the PD2-S12 export ordinal whose function is *behaviorally
+identical*. Emit a regenerated `.def` assigning each D2MOO symbol its **verified**
+ordinal — and because it uses D2MOO's *own* symbol names, that `.def` actually links
+(unlike `conformance/corrected_defs/`, which used PD2/Ghidra names and failed
+1165/1172 at link time).
+
+**The two oracles.**
+- *D2MOO side* — link D2MOO's compiled `D2Common.dll` (via `D2CommonTests`/doctest);
+  call any exported symbol *by name* with chosen inputs.
+- *PD2-S12 side* — the in-process `call_function` oracle (Mode 3); call any ordinal's
+  address in the live binary with chosen inputs.
+
+### Tier 0 — Structural fingerprint index (static, no execution)
+
+Load **both** D2MOO's *own* compiled `D2Common.dll` **and** PD2-S12's `D2Common.dll`
+into Ghidra. Fingerprint every function in each via existing ghidra-mcp primitives
+(`get_bulk_function_hashes`, `find_similar_functions_fuzzy`, `bulk_fuzzy_match`):
+basic-block/instruction counts, the immediate-constant set (esp. "magic" values like
+the LCG multiplier `0x6AC690C5`), call-graph neighborhood, distinctive opcodes
+(`IDIV`/`SAR`/SSE), arg count + calling convention. D2MOO's DLL carries its symbol
+names, so a structural match yields `D2MOO_name → PD2_address → PD2_ordinal`
+directly. **This is BinDiff between a build you control and the target** — a
+well-trodden technique (BinDiff/Diaphora), not new research.
+
+### Tier 1 — Structural candidate proposal
+
+Fuzzy-match D2MOO functions ↔ PD2 functions. Distinctive functions (unique constant,
+unique call-graph position) resolve *uniquely* here. Output per D2MOO symbol: a
+ranked candidate-ordinal list (usually 1, sometimes a few). This prunes the
+all-pairs space (1,211 × 1,172 ≈ 1.4M) to a handful each — the pruning is what makes
+Tier 2 affordable.
+
+### Tier 2 — Behavioral confirmation (the Oracle) — the **PROVEN** gate
+
+For candidates that are **leaf/scalar** (scalar in → scalar out: RNG, coord, to-hit,
+damage/defense/block, table math — identified by a signature with no pointer args):
+generate *N* diverse input vectors, call `F_moo` (test harness) and the candidate PD2
+ordinal (`call_function`), and require **bit-exact** across all *N*. Bit-exact ⇒
+**PROVEN**. This is the only tier that authorizes flipping a `.def` ordinal to live
+(`FunctionReplaceOriginalByPatch`). It also catches structural false-positives (two
+same-shape getters) for the scalar set.
+
+**Runtime constraint (verified 2026-07-04):** the two sides of the comparison run
+in DIFFERENT hosts, because D2's DLLs cannot be loaded standalone. A minimal
+`LoadLibraryEx` of PD2's `D2Common.dll` (or even the base `Fog.dll`) fails with
+`err=1114 ERROR_DLL_INIT_ROUTINE_FAILED` — the `DllMain`s depend on the game's
+bootstrap. So:
+- **PD2 side** — must call via the in-process `call_function` oracle in the
+  *running* PD2 `Game.exe` (Mode 3). No game ⇒ no PD2 fingerprints.
+- **D2MOO side** — call D2MOO's functions from a test harness that *statically
+  links* the compiled `D2Common` (as `D2CommonTests` does) — this is game-free.
+  (D2MOO's own DLL likely fails standalone too, for the same reason.)
+The driver therefore: (1) game-free — generate inputs + capture D2MOO fingerprints
+via the linked harness; (2) game-required — capture PD2 candidate fingerprints via
+the oracle; (3) match bit-exact. The `d2conform` / `D2CommonTests` harness already
+does the D2MOO-side call + compare for the coord family and RNG — the new work is
+input generation, candidate iteration, and joining the two fingerprint sets.
+
+### Tier 3 — Adjudication for the tail
+
+Most of D2Common takes **pointers** (`UnitAny*`, `Room*`, `StatList*`) and cannot be
+fuzzed with random inputs (they need valid struct graphs). These rest on Tier-1
+structural confidence only → labeled **STRUCTURAL**, never auto-live. Ambiguous or
+unmatched functions fall to LLM-assisted proposal (names + plate comments +
+decompilation) then manual confirm — today's process, but applied only to the
+residual, not all 1,900.
+
+### Confidence labels (drive the go-live rule)
+
+| Label | Basis | May flip `.def` ordinal to live? |
+|---|---|---|
+| **PROVEN** | Tier 2 bit-exact | ✅ yes |
+| **STRUCTURAL** | Tier 1 BinDiff, unconfirmed | ❌ passthrough until proven |
+| **AMBIGUOUS / UNMATCHED** | needs manual work | ❌ |
+
+This *is* the "no ordinal goes live without a passing conformance test" gate,
+mechanized. The fun-doc coverage board tracks `% PROVEN / STRUCTURAL / UNMATCHED` per
+binary.
+
+### Honest limits
+
+- The clean, fully-**PROVEN** win is the scalar-leaf subset (Layers 0/3) — which is
+  also the highest gameplay value. Pointer-heavy functions get *structural*
+  confidence only; behavioral proof there needs struct-graph construction (real
+  future work, materially harder).
+- Tier-2 throughput is bounded by `call_function` (live thread hijack) speed — run it
+  only on Tier-1-narrowed candidates, batched, never all-pairs.
+- Structural matching can false-positive on trivially-similar functions; Tier 2 kills
+  those for scalars, and field-offset in the decompile disambiguates pointer getters.
+
+### Build order
+
+1. Load D2MOO's compiled `D2Common.dll` into Ghidra beside PD2-S12's; wire the fuzzy
+   tools into a batch matcher → emit Tier-0/1 candidate lists + confidence.
+2. A Tier-2 driver joining `D2CommonTests`-callable symbols with `call_function`:
+   input-gen + bit-compare, seeded from the coord/RNG functions already PROVEN (use
+   them as ground-truth regression anchors for the matcher itself).
+3. Emit the linkable `.def` + the coverage report; feed the board.
+
+Tiers 0–1 are generic "BinDiff my build against the target binary" — reusable beyond
+D2 and aligned with the ghidra-mcp generic-improvements directive.
