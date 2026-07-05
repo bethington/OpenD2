@@ -52,6 +52,8 @@ struct D2Client
 	DWORD dwStartMS;
 	int nLoadState;
 
+	// font16 is the only one loaded eagerly (D2Client_InitializeClient); the
+	// rest are lazily loaded on first access -- see D2Client_GetFontXxx below.
 	IGraphicsReference *fontExocet10;
 	IGraphicsReference *font16;
 	IGraphicsReference *font30;
@@ -90,6 +92,17 @@ char16_t *Client_className(int nCharClass);
 char16_t *Client_getItemName(const char *szCode);
 char16_t *Client_getSkillName(int nCharClass, int nSkillIndex);
 char16_t *Client_getUniqueItemName(const char *szCode, BYTE nQuality);
+
+// Lazily loads a font on first use (matching D2Win.dll's D2WIN_SelectFont
+// cache-on-first-use behavior -- the original client doesn't eager-load every
+// font size at startup, only whichever screen is actually shown needs it) and
+// falls back to font16 if the specific size isn't present in the current
+// asset set. Use these instead of the cl.fontXxx fields directly.
+IGraphicsReference *D2Client_GetFont30();
+IGraphicsReference *D2Client_GetFont42();
+IGraphicsReference *D2Client_GetFontFormal12();
+IGraphicsReference *D2Client_GetFontExocet10();
+IGraphicsReference *D2Client_GetFontRidiculous();
 const char *Client_getItemInvFile(const char *szCode, BYTE nQuality);
 
 /////////////////////////////////////////////////

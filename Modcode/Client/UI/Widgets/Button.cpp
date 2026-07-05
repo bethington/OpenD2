@@ -32,7 +32,7 @@ namespace D2Widgets
 
 		text = engine->renderer->AllocateObject(1);
 
-		font = cl.fontExocet10;
+		font = D2Client_GetFontExocet10();
 
 		clickedSound = engine->S_RegisterSound("data\\global\\sfx\\cursor\\button.wav");
 

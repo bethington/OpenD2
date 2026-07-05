@@ -40,7 +40,7 @@ namespace D2Widgets
 		}
 
 		background->AttachTextureResource(graphic, 0);
-		text->AttachFontResource(cl.fontFormal12);
+		text->AttachFontResource(D2Client_GetFontFormal12());
 
 		background->GetDrawCoords(nullptr, nullptr, &this->w, &this->h);
 		engine->graphics->DeleteReference(graphic);

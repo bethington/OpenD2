@@ -27,7 +27,7 @@ QuestLog::QuestLog()
     m_bVisible = false;
 
     m_titleText = engine->renderer->AllocateObject(1);
-    m_titleText->AttachFontResource(cl.font30);
+    m_titleText->AttachFontResource(D2Client_GetFont30());
     m_titleText->SetTextColor(TextColor_Gold);
     m_titleText->SetDrawCoords(420, 10, 0, 0);
     m_titleText->SetText(u"Quest Log");

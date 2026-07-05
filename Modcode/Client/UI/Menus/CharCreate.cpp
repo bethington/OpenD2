@@ -92,7 +92,7 @@ namespace D2Menus
 		szChooseClassStr = engine->TBL_FindStringFromIndex(5127);
 
 		chooseClassTitle = engine->renderer->AllocateObject(1);
-		chooseClassTitle->AttachFontResource(cl.font30);
+		chooseClassTitle->AttachFontResource(D2Client_GetFont30());
 		chooseClassTitle->SetText(szChooseClassStr);
 
 		int w;
@@ -100,7 +100,7 @@ namespace D2Menus
 		chooseClassTitle->SetDrawCoords(400 - (w / 2), 25, 0, 0);
 
 		chosenClassName = engine->renderer->AllocateObject(1);
-		chosenClassName->AttachFontResource(cl.font30);
+		chosenClassName->AttachFontResource(D2Client_GetFont30());
 
 		chosenClassDescription = engine->renderer->AllocateObject(1);
 		chosenClassDescription->AttachFontResource(cl.font16);

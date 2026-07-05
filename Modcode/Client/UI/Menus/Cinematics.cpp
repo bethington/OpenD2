@@ -23,7 +23,7 @@ namespace D2Menus
 
         // Title
         titleText = engine->renderer->AllocateObject(1);
-        titleText->AttachFontResource(cl.font30);
+        titleText->AttachFontResource(D2Client_GetFont30());
         titleText->SetText(u"Select Cinematic");
         titleText->SetDrawCoords(0, 50, 800, 30);
 

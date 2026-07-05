@@ -36,16 +36,13 @@ static void D2Client_InitializeClient(D2GameConfigStrc *pConfig, OpenD2ConfigStr
 
 	cl.dwStartMS = engine->Milliseconds();
 
+	// font16 is the only font loaded eagerly here -- it's the one confirmed
+	// present in every known asset set and used almost everywhere. The rest
+	// are lazily loaded on first access (see D2Client_GetFontXxx below),
+	// matching the real client's D2WIN_SelectFont cache-on-first-use pattern:
+	// the original game doesn't eager-load every font size at startup either,
+	// only whichever screen is actually shown loads the size(s) it needs.
 	cl.font16 = engine->graphics->LoadFont("data\\local\\font\\latin\\font16.dc6", "font16");
-	cl.font30 = engine->graphics->LoadFont("data\\local\\font\\latin\\font30.dc6", "font30");
-	cl.font42 = engine->graphics->LoadFont("data\\local\\font\\latin\\font42.dc6", "font42");
-	cl.fontFormal12 = engine->graphics->LoadFont("data\\local\\font\\latin\\fontformal12.dc6",
-												 "fontformal12");
-	cl.fontExocet10 = engine->graphics->LoadFont("data\\local\\font\\latin\\fontexocet10.dc6",
-												 "fontexocet10");
-	cl.fontRidiculous = engine->graphics->LoadFont(
-		"data\\local\\font\\latin\\fontridiculous.dc6",
-		"fontridiculous");
 
 	// Initialize input bindings
 	gpInputBindings = new D2InputBindings();
@@ -71,6 +68,64 @@ static void D2Client_InitializeClient(D2GameConfigStrc *pConfig, OpenD2ConfigStr
 	// Set first menu to be trademark menu
 	cl.gamestate = GS_TRADEMARK;
 	cl.pActiveMenu = new D2Menus::Trademark();
+}
+
+/*
+ *	Lazily loads a font on first access and caches it in *pCached. Falls back
+ *	to font16 (always present -- loaded eagerly above) if szPath doesn't exist
+ *	in the current asset set, logging once rather than looping through
+ *	DC6::LoadImage's Log_WarnAssert (which pops a blocking MessageBox per
+ *	failed load and previously stalled the boot entirely against asset sets,
+ *	like PD2-S12's, that only ship font16 of the classic font family).
+ */
+static IGraphicsReference *D2Client_GetOrLoadFont(IGraphicsReference *&pCached,
+												   const char *szPath, const char *szTbl)
+{
+	if (pCached != nullptr)
+	{
+		return pCached;
+	}
+
+	fs_handle f;
+	if (engine->FS_Open(szPath, &f, FS_READ, true) == 0)
+	{
+		engine->Print(PRIORITY_MESSAGE,
+					  "D2Client: '%s' not present in asset set, falling back to font16", szPath);
+		pCached = cl.font16;
+		return pCached;
+	}
+	engine->FS_CloseFile(f);
+
+	pCached = engine->graphics->LoadFont(szPath, szTbl);
+	return pCached;
+}
+
+IGraphicsReference *D2Client_GetFont30()
+{
+	return D2Client_GetOrLoadFont(cl.font30, "data\\local\\font\\latin\\font30.dc6", "font30");
+}
+
+IGraphicsReference *D2Client_GetFont42()
+{
+	return D2Client_GetOrLoadFont(cl.font42, "data\\local\\font\\latin\\font42.dc6", "font42");
+}
+
+IGraphicsReference *D2Client_GetFontFormal12()
+{
+	return D2Client_GetOrLoadFont(cl.fontFormal12,
+								   "data\\local\\font\\latin\\fontformal12.dc6", "fontformal12");
+}
+
+IGraphicsReference *D2Client_GetFontExocet10()
+{
+	return D2Client_GetOrLoadFont(cl.fontExocet10,
+								   "data\\local\\font\\latin\\fontexocet10.dc6", "fontexocet10");
+}
+
+IGraphicsReference *D2Client_GetFontRidiculous()
+{
+	return D2Client_GetOrLoadFont(cl.fontRidiculous,
+								   "data\\local\\font\\latin\\fontridiculous.dc6", "fontridiculous");
 }
 
 /*
