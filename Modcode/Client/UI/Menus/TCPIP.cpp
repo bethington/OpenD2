@@ -56,19 +56,19 @@ namespace D2Menus
 
 		// Title text: "TCP/IP Game"
 		titleText = engine->renderer->AllocateObject(1);
-		titleText->AttachFontResource(cl.font42);
+		titleText->AttachFontResource(D2Client_GetFont42());
 		titleText->SetText(engine->TBL_FindStringFromIndex(TBLTEXT_TCPIPTITLE));
 		titleText->SetDrawCoords(0, 70, 1280, 50);
 
 		// "Your IP Address is:" label
 		yourIPLabel = engine->renderer->AllocateObject(1);
-		yourIPLabel->AttachFontResource(cl.fontFormal12);
+		yourIPLabel->AttachFontResource(D2Client_GetFontFormal12());
 		yourIPLabel->SetText(engine->TBL_FindStringFromIndex(TBLTEXT_YOURIP));
 		yourIPLabel->SetDrawCoords(0, 110, 1280, 15);
 
 		// Actual IP address
 		yourIPValue = engine->renderer->AllocateObject(1);
-		yourIPValue->AttachFontResource(cl.fontFormal12);
+		yourIPValue->AttachFontResource(D2Client_GetFontFormal12());
 		yourIPValue->SetText(engine->NET_GetLocalIP());
 		yourIPValue->SetDrawCoords(0, 130, 1280, 15);
 

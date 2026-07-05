@@ -65,8 +65,8 @@ namespace D2Menus
 		trademark = engine->renderer->AllocateObject(1);
 		allRightsReserved = engine->renderer->AllocateObject(1);
 
-		trademark->AttachFontResource(cl.fontFormal12);
-		allRightsReserved->AttachFontResource(cl.fontFormal12);
+		trademark->AttachFontResource(D2Client_GetFontFormal12());
+		allRightsReserved->AttachFontResource(D2Client_GetFontFormal12());
 
 		trademark->SetText(szCopyrightText);
 		allRightsReserved->SetText(szAllRightsReservedText);

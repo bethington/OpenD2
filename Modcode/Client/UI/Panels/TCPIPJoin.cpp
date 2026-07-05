@@ -33,8 +33,8 @@ namespace D2Panels
 
 		m_okButton->AttachText(engine->TBL_FindStringFromIndex(TBLTEXT_OK));
 		m_cancelButton->AttachText(engine->TBL_FindStringFromIndex(TBLTEXT_CANCEL));
-		m_okButton->SetFont(cl.fontRidiculous);
-		m_cancelButton->SetFont(cl.fontRidiculous);
+		m_okButton->SetFont(D2Client_GetFontRidiculous());
+		m_cancelButton->SetFont(D2Client_GetFontRidiculous());
 
 		AddWidget(m_okButton);
 		AddWidget(m_cancelButton);

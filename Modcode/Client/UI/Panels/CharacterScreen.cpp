@@ -52,7 +52,7 @@ CharacterScreen::CharacterScreen()
     }
 
     // Title line uses larger font
-    m_lines[0]->AttachFontResource(cl.font30);
+    m_lines[0]->AttachFontResource(D2Client_GetFont30());
     m_lines[0]->SetTextColor(TextColor_Gold);
     m_lines[0]->SetDrawCoords(20, 10, 0, 0);
 
