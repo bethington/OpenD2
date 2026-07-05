@@ -7,6 +7,7 @@
 #include "../UI/Panels/Automap.hpp"
 #include "../UI/Panels/QuestLog.hpp"
 #include "../UI/Panels/ChatPanel.hpp"
+#include "../UI/Panels/BeltPanel.hpp"
 #include <string.h>
 
 D2InputBindings *gpInputBindings = nullptr;
@@ -49,7 +50,7 @@ void D2InputBindings::LoadDefaults()
     SetBind(BIND_TOGGLE_SKILLTREE, 't', 0);
     SetBind(BIND_TOGGLE_QUESTLOG, 'v', 0);
     SetBind(BIND_TOGGLE_PARTY, 'p', 0);
-    SetBind(BIND_TOGGLE_BELT, '~', 0);
+    SetBind(BIND_TOGGLE_BELT, '`', 0); // Input_Allegro.cpp maps ALLEGRO_KEY_TILDE -> '`', not '~'
     SetBind(BIND_TOGGLE_CHAT, 13, 0); // Enter
 
     // Actions
@@ -240,6 +241,20 @@ void D2Input_HandleBindAction(D2BindAction action)
 
     case BIND_TOGGLE_PARTY:
         // TODO: party panel not yet implemented
+        break;
+
+    case BIND_TOGGLE_BELT:
+        if (pIngame != nullptr)
+        {
+            BeltPanel *pBelt = pIngame->GetBelt();
+            if (pBelt != nullptr)
+            {
+                if (pBelt->IsVisible())
+                    pBelt->Hide();
+                else
+                    pBelt->Show();
+            }
+        }
         break;
 
     case BIND_SWAP_WEAPONS:

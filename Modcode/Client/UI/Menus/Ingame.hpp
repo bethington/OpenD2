@@ -8,6 +8,7 @@ class SkillTree;
 class Automap;
 class QuestLog;
 class ChatPanel;
+class BeltPanel;
 
 namespace D2Menus
 {
@@ -21,6 +22,7 @@ namespace D2Menus
 		Automap *m_automapPanel;
 		QuestLog *m_questLogPanel;
 		ChatPanel *m_chatPanel;
+		BeltPanel *m_beltPanel;
 
 	public:
 		Ingame();
@@ -37,5 +39,6 @@ namespace D2Menus
 		Automap *GetAutomap() { return m_automapPanel; }
 		QuestLog *GetQuestLog() { return m_questLogPanel; }
 		ChatPanel *GetChatPanel() { return m_chatPanel; }
+		BeltPanel *GetBelt()      { return m_beltPanel; }
 	};
 }

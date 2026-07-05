@@ -6,6 +6,7 @@
 #include "../Panels/Automap.hpp"
 #include "../Panels/QuestLog.hpp"
 #include "../Panels/ChatPanel.hpp"
+#include "../Panels/BeltPanel.hpp"
 #include "../../Game/D2Game.hpp"
 #include "../../Game/D2World.hpp"
 
@@ -20,6 +21,7 @@ namespace D2Menus
         m_automapPanel = new Automap();
         m_questLogPanel = new QuestLog();
         m_chatPanel = new ChatPanel();
+        m_beltPanel = new BeltPanel();
 
         AddPanel(m_mainPanel, true);
         AddPanel(m_inventoryPanel, false);
@@ -28,6 +30,7 @@ namespace D2Menus
         AddPanel(m_automapPanel, false);
         AddPanel(m_questLogPanel, false);
         AddPanel(m_chatPanel, false);
+        AddPanel(m_beltPanel, false);
     }
 
     Ingame::~Ingame()
@@ -39,6 +42,7 @@ namespace D2Menus
         delete m_automapPanel;
         delete m_questLogPanel;
         delete m_chatPanel;
+        delete m_beltPanel;
     }
 
     void Ingame::Draw()
