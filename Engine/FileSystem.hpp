@@ -5,6 +5,7 @@
 namespace FS
 {
 	void Init(D2GameConfigStrc *pConfig, OpenD2ConfigStrc *pOpenConfig);
+	void InitMPQ();
 	void Shutdown();
 	void LogSearchPaths();
 	size_t Open(const char *filename, fs_handle *f, OpenD2FileModes mode, bool bBinary = false);

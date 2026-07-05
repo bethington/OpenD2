@@ -459,6 +459,7 @@ int InitGame(int argc, char **argv)
 	//	Threadpool::Init();
 	FS::Init(&config, &openD2Config);
 	Log::InitSystem(GAME_LOG_HEADER, GAME_NAME, &openD2Config);
+	FS::InitMPQ(); // after Log::InitSystem() so archive open/fail messages log
 	FS::LogSearchPaths();
 	ReadGameConfig(&config, &openD2Config);
 	TBL::Init();
