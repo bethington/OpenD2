@@ -175,7 +175,21 @@ namespace FS
 		// Copy over bDirect.
 		bDirect = pConfig->bDirect;
 
-		// Init extensions
+		// NOTE: FSMPQ::Init() (archive loading) is NOT called here. It's called
+		// separately via InitMPQ(), after Log::InitSystem() has run, so its
+		// per-archive open/fail messages are actually captured -- previously
+		// Init() (and therefore FSMPQ::Init()) ran before Log::InitSystem() set
+		// the log-flags gate from config, so those messages were silently
+		// dropped no matter what +logflags value was passed. See
+		// D2MOO conformance/OPEND2_PD2_INTEGRATION_PLAN.md A0 findings.
+	}
+
+	/*
+	 *	Loads the base/mod MPQ archives. Call after Log::InitSystem() so archive
+	 *	open/fail results are actually logged (see the note in Init() above).
+	 */
+	void InitMPQ()
+	{
 		FSMPQ::Init();
 	}
 

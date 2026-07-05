@@ -74,7 +74,7 @@ namespace DC6
 		memset(gpDecodeBuffer, 0, sizeof(BYTE) * DECODE_BUFFER_SIZE);
 
 		dwFileSize = FS::Open(szPath, &pImage->f, FS_READ, true);
-		
+
 		Log_WarnAssert(pImage->f != INVALID_HANDLE);
 		Log_WarnAssert(dwFileSize < DECODE_BUFFER_SIZE);
 

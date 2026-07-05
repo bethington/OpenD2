@@ -48,6 +48,19 @@ namespace FSMPQ
 		AddSearchPath("D2EXPANSION", "d2XVideo.mpq");
 		AddSearchPath("D2EXPANSION", "d2XTalk.mpq");
 		AddSearchPath("D2EXPANSION", "d2XMusic.mpq");
+
+		// PD2-S12 (Project Diablo 2) ships a consolidated archive set instead of
+		// the vanilla names above -- ProjectD2's install directory has none of
+		// them. Missing files are ignored gracefully (AddSearchPath returns null
+		// and Init() continues), so registering both sets keeps vanilla and PD2
+		// installs bootable from the same binary. These must be added BEFORE
+		// patch_d2.mpq below so patch_d2 stays highest-priority of the base set:
+		// it overrides fields in pd2data.mpq (e.g. DifficultyLevels'
+		// StaticFieldMin -- see D2MOO conformance/DATATABLE_CONFORMANCE_PLAN.md).
+		AddSearchPath("PD2DATA", "pd2data.mpq");
+		AddSearchPath("PD2ASSETS", "pd2assets.mpq");
+		AddSearchPath("PD2MAPS", "pd2maps.mpq");
+
 		AddSearchPath("PATCH_D2", "patch_d2.mpq");
 
 		// If a modpath is configured, scan it for additional MPQs.
@@ -110,12 +123,14 @@ namespace FSMPQ
 		D2Lib::strncpyz(pNew->szName, szMPQName, MAX_D2PATH);
 		D2Lib::strncpyz(pNew->szPath, szMPQPath, MAX_D2PATH);
 		MPQ::OpenMPQ(szMPQPath, szMPQName, pNew->pArchive);
-		if (pNew->pArchive == nullptr)
-		{ // couldn't open MPQ
+		if (!pNew->pArchive->bOpen)
+		{ // couldn't open MPQ (missing file, bad header, etc. -- see MPQ::OpenMPQ)
+			Log::Print(PRIORITY_MESSAGE, "FSMPQ: Failed to open '%s' (%s)", szMPQPath, szMPQName);
 			free(pNew->pArchive);
 			free(pNew);
 			return nullptr;
 		}
+		Log::Print(PRIORITY_MESSAGE, "FSMPQ: Opened '%s' (%s)", szMPQPath, szMPQName);
 
 		pNew->pNext = gpMPQSearchPaths;
 		gpMPQSearchPaths = pNew;
