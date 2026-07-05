@@ -59,7 +59,9 @@ CTestTestfile.cmake
 # IDE / editor configs
 .vscode/
 .d2workshop/
-.claude/
+# Claude Code: ignore local state but version project skills (methodology)
+.claude/*
+!.claude/skills/
 
 # Game data (extracted assets, converted PNGs)
 data/
