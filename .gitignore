@@ -87,3 +87,6 @@ s04_collision.log
 
 # Third-party tools (aseprite has its own nested git repo)
 Tools/aseprite/
+
+# Ordinal matcher: generated fingerprint/candidate dumps, regenerate via tier0/tier1 scripts
+Tools/ordinal_matcher/out/

@@ -274,4 +274,20 @@ if(BUILD_TOOLS)
 	if(WIN32)
 		set_target_properties(d2conform PROPERTIES LINK_FLAGS /SUBSYSTEM:CONSOLE)
 	endif()
+
+	# Tier-2 driver stub: runs at build time when both fingerprint sets are on
+	# disk, prints "PROVEN" counts to the build log. Never fails the build:
+	# skipped entirely if Python isn't found, and the script itself always
+	# exits 0 unless invoked with --strict (CI/manual use).
+	# See EMULATION_CONFORMANCE_PLAN §17 Tier 2 for the full design.
+	find_package(Python3 COMPONENTS Interpreter QUIET)
+	if(Python3_Interpreter_FOUND)
+		add_custom_command(
+			TARGET d2conform POST_BUILD
+			COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/Tools/d2conform/tier2_driver.py"
+			WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/Tools/d2conform"
+			COMMENT "Tier-2 driver: D2MOO ↔ PD2 fingerprint cross-check"
+			VERBATIM
+		)
+	endif()
 endif()
