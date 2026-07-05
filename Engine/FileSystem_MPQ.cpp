@@ -49,6 +49,30 @@ namespace FSMPQ
 		AddSearchPath("D2EXPANSION", "d2XTalk.mpq");
 		AddSearchPath("D2EXPANSION", "d2XMusic.mpq");
 
+		// Mod-in-subdirectory layout (PD2's real install shape): the mod dir
+		// (e.g. C:\Diablo2\ProjectD2) sits INSIDE a vanilla LOD install and its
+		// archives only contain changed/new files -- everything else (frontend
+		// buttons, logo animations, the larger fonts, SKY/other palettes, ...)
+		// comes from the PARENT directory's vanilla MPQs. This mirrors the real
+		// client exactly: PD2-S12's D2Win.dll opens every core archive with a
+		// literal "..\" prefix ("..\d2data.mpq" etc. -- see the
+		// D2WIN_OpenMpqArchives trace in D2MOO conformance/
+		// DATATABLE_CONFORMANCE_PLAN.md). Registered before the PD2 set below
+		// so the mod's archives stay higher priority (the search path is a
+		// stack: last added = first searched). For a plain vanilla install
+		// (basepath IS the LOD dir) these parent opens simply fail gracefully.
+		AddSearchPath("D2DATA_PARENT", "..\\d2data.mpq");
+		AddSearchPath("D2CHAR_PARENT", "..\\d2char.mpq");
+		AddSearchPath("D2SFX_PARENT", "..\\d2sfx.mpq");
+		AddSearchPath("D2SPEECH_PARENT", "..\\d2speech.mpq");
+		AddSearchPath("D2MUSIC_PARENT", "..\\d2music.mpq");
+		AddSearchPath("D2VIDEO_PARENT", "..\\d2video.mpq");
+		AddSearchPath("D2EXP_PARENT", "..\\d2exp.mpq");
+		AddSearchPath("D2EXPANSION_PARENT", "..\\d2XVideo.mpq");
+		AddSearchPath("D2EXPANSION_PARENT", "..\\d2XTalk.mpq");
+		AddSearchPath("D2EXPANSION_PARENT", "..\\d2XMusic.mpq");
+		AddSearchPath("PATCH_D2_PARENT", "..\\patch_d2.mpq");
+
 		// PD2-S12 (Project Diablo 2) ships a consolidated archive set instead of
 		// the vanilla names above -- ProjectD2's install directory has none of
 		// them. Missing files are ignored gracefully (AddSearchPath returns null
