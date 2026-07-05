@@ -39,6 +39,7 @@ namespace Pal
 		char szPL2Path[MAX_D2PATH];
 		D2Palette pal;
 		PL2File pl2;
+		bool bRegistered; // false = this palette's files were missing/bad in the current asset set
 	};
 
 	static D2PaletteEntry D2Palettes[PAL_MAX_PALETTES] = {
@@ -112,15 +113,19 @@ namespace Pal
 
 		if (!bHaveDat)
 		{
-			// Derive the base palette from PL2's embedded table. Its entries
-			// use the same BGR byte layout as pal.dat (see "pal.dat stores
-			// BGR" in Renderer_Allegro.cpp), padded to 4 bytes/entry.
+			// Derive the base palette from PL2's embedded table. NOTE the byte
+			// order difference: pl2's pRGBAPalette stores R,G,B(,pad) while
+			// pal.dat -- and therefore D2Palette, which every consumer indexes
+			// as [0]=B,[1]=G,[2]=R -- stores B,G,R. Verified byte-for-byte
+			// against ACT1's known-good loose pal.dat + Pal.PL2 pair: all 256
+			// entries match exactly when reversed (and only 43/256 as-is, the
+			// grayscale ones where R==B).
 			for (int i = 0; i < 256; i++)
 			{
 				const BYTE* pEntry = (const BYTE*)&pl2->pRGBAPalette[i];
-				(*pPalette)[i][0] = pEntry[0];
-				(*pPalette)[i][1] = pEntry[1];
-				(*pPalette)[i][2] = pEntry[2];
+				(*pPalette)[i][0] = pEntry[2]; // B <- pl2 byte 2
+				(*pPalette)[i][1] = pEntry[1]; // G
+				(*pPalette)[i][2] = pEntry[0]; // R <- pl2 byte 0
 			}
 		}
 
@@ -133,17 +138,18 @@ namespace Pal
 	bool Init()
 	{
 		// Try every palette rather than bailing on the first miss: some asset
-		// sets (e.g. PD2-S12) don't ship every named palette (ENDGAME etc.),
-		// and one missing entry must not prevent the rest -- including SKY,
-		// used by the trademark screen -- from registering. A screen whose
-		// own palette failed to load still gets a null from GetPalette() and
-		// degrades on its own; that's no worse than today, but a screen whose
-		// palette DID load no longer goes dark because of an unrelated one.
+		// sets (e.g. PD2-S12) don't ship every named palette (ENDGAME, SKY,
+		// etc.), and one missing entry must not prevent the rest from
+		// registering. Per-palette success is tracked in bRegistered so
+		// GetPalette can substitute a registered palette for a missing one
+		// instead of handing out an all-zero (renders-everything-black) table.
 		bool bAnyOk = false;
 		for (int i = 0; i < PAL_STATIC; i++)
 		{
 			D2PaletteEntry* pEntry = &D2Palettes[i];
-			if (RegisterPalette(pEntry->szPath, pEntry->szPL2Path, &pEntry->pal, &pEntry->pl2))
+			pEntry->bRegistered =
+				RegisterPalette(pEntry->szPath, pEntry->szPL2Path, &pEntry->pal, &pEntry->pl2);
+			if (pEntry->bRegistered)
 			{
 				bAnyOk = true;
 			}
@@ -153,12 +159,43 @@ namespace Pal
 	}
 
 	/*
-	 *	Retrieves a palette with the specified index
+	 *	Returns whether the palette at nIndex actually loaded from the current
+	 *	asset set (vs. being substituted by GetPalette's fallback). Callers
+	 *	that persist decoded output (e.g. the renderer's on-disk PNG cache)
+	 *	should check this and skip persisting fallback-palette output.
+	 */
+	bool IsRegistered(int nIndex)
+	{
+		if (!gbPalettesInitialized || nIndex < 0 || nIndex >= PAL_MAX_PALETTES)
+		{
+			return false;
+		}
+		return D2Palettes[nIndex].bRegistered;
+	}
+
+	/*
+	 *	Retrieves a palette with the specified index. If that palette is
+	 *	missing from the current asset set (PD2-S12 ships no SKY/ENDGAME/...),
+	 *	falls back to the first registered palette (ACT1 in practice) --
+	 *	slightly wrong colors beat an all-zero table that renders everything
+	 *	as opaque black (the root cause of the "solid black screen": the
+	 *	trademark screen selects PAL_SKY, absent from PD2's archives).
 	 */
 	D2Palette* GetPalette(int nIndex)
 	{
 		if (!gbPalettesInitialized || nIndex < 0 || nIndex >= PAL_MAX_PALETTES)
 		{
+			return nullptr;
+		}
+		if (!D2Palettes[nIndex].bRegistered)
+		{
+			for (int i = 0; i < PAL_MAX_PALETTES; i++)
+			{
+				if (D2Palettes[i].bRegistered)
+				{
+					return &D2Palettes[i].pal;
+				}
+			}
 			return nullptr;
 		}
 		return &D2Palettes[nIndex].pal;

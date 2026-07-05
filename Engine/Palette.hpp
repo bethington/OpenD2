@@ -49,5 +49,10 @@ namespace Pal
 {
 	bool Init();
 	D2Palette* GetPalette(int nIndex);
+	// True if the palette at nIndex genuinely loaded from the current asset
+	// set. GetPalette silently substitutes a registered palette for missing
+	// ones; callers that persist decoded output (renderer's on-disk PNG
+	// cache) must check this to avoid persisting fallback-colored output.
+	bool IsRegistered(int nIndex);
 	bool GetPL2ColorModulation(int palette, int color, float& R, float& G, float& B);
 }
