@@ -72,22 +72,26 @@ namespace Pal
 			return false;
 		}
 
+		bool bHaveDat = false;
 		fs_handle f;
 		DWORD dwPaletteSize = FS::Open(szPalettePath, &f, FS_READ, true);
-		if (f == INVALID_HANDLE)
-		{	// Couldn't register palette
-			return false;
-		}
-		if (dwPaletteSize != sizeof(D2Palette))
+		if (f != INVALID_HANDLE)
 		{
-			// bad file
+			if (dwPaletteSize == sizeof(D2Palette))
+			{
+				// read the palette
+				FS::Read(f, **pPalette, dwPaletteSize);
+				bHaveDat = true;
+			}
 			FS::CloseFile(f);
-			return false;
 		}
-
-		// read the palette
-		FS::Read(f, **pPalette, dwPaletteSize);
-		FS::CloseFile(f);
+		// pal.dat missing/bad is not fatal by itself -- some asset sets (e.g.
+		// PD2-S12) ship only pal.pl2, no separate pal.dat. The real client
+		// agrees: WIN_InitPaletteFromArchive is called with only the .pl2
+		// path (verified via Ghidra decompilation of D2Win.dll's LoadPalette/
+		// D2WIN_LoadActPalette). pl2's pRGBAPalette[256] embeds the same base
+		// 256-color table pal.dat would have held, so derive it from there
+		// below when .dat isn't present.
 
 		// open the PL2 now
 		dwPaletteSize = FS::Open(szPL2Path, &f, FS_READ, true);
@@ -106,6 +110,20 @@ namespace Pal
 		FS::Read(f, pl2, dwPaletteSize);
 		FS::CloseFile(f);
 
+		if (!bHaveDat)
+		{
+			// Derive the base palette from PL2's embedded table. Its entries
+			// use the same BGR byte layout as pal.dat (see "pal.dat stores
+			// BGR" in Renderer_Allegro.cpp), padded to 4 bytes/entry.
+			for (int i = 0; i < 256; i++)
+			{
+				const BYTE* pEntry = (const BYTE*)&pl2->pRGBAPalette[i];
+				(*pPalette)[i][0] = pEntry[0];
+				(*pPalette)[i][1] = pEntry[1];
+				(*pPalette)[i][2] = pEntry[2];
+			}
+		}
+
 		return true;
 	}
 
@@ -114,16 +132,24 @@ namespace Pal
 	 */
 	bool Init()
 	{
+		// Try every palette rather than bailing on the first miss: some asset
+		// sets (e.g. PD2-S12) don't ship every named palette (ENDGAME etc.),
+		// and one missing entry must not prevent the rest -- including SKY,
+		// used by the trademark screen -- from registering. A screen whose
+		// own palette failed to load still gets a null from GetPalette() and
+		// degrades on its own; that's no worse than today, but a screen whose
+		// palette DID load no longer goes dark because of an unrelated one.
+		bool bAnyOk = false;
 		for (int i = 0; i < PAL_STATIC; i++)
 		{
 			D2PaletteEntry* pEntry = &D2Palettes[i];
-			if (!RegisterPalette(pEntry->szPath, pEntry->szPL2Path, &pEntry->pal, &pEntry->pl2))
+			if (RegisterPalette(pEntry->szPath, pEntry->szPL2Path, &pEntry->pal, &pEntry->pl2))
 			{
-				return false;
+				bAnyOk = true;
 			}
 		}
-		gbPalettesInitialized = true;
-		return true;
+		gbPalettesInitialized = bAnyOk;
+		return bAnyOk;
 	}
 
 	/*

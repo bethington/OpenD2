@@ -35,6 +35,13 @@ static void D2Client_InitializeClient(D2GameConfigStrc *pConfig, OpenD2ConfigStr
 	memset(&cl, 0, sizeof(D2Client));
 
 	cl.dwStartMS = engine->Milliseconds();
+	// dwMS must start at "now", not 0 (the memset default) -- otherwise the
+	// first D2Client_RunClientFrame() computes deltaMs as the ENTIRE elapsed
+	// startup time (asset loading, on-demand DC6->PNG conversion, etc.), which
+	// can be large enough to instantly expire a menu's own timer (observed:
+	// Trademark's 10s display timer consumed in one gulp before it ever drew
+	// a single frame) before the player ever sees it.
+	cl.dwMS = cl.dwStartMS;
 
 	// font16 is the only font loaded eagerly here -- it's the one confirmed
 	// present in every known asset set and used almost everywhere. The rest
