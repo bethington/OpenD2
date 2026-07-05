@@ -256,8 +256,17 @@ ALLEGRO_BITMAP *Renderer_Allegro::LoadOrGetBitmap(const char *pngPath, const cha
 		// OpenD2 run against any asset set without an out-of-band conversion
 		// pass. Cache the result to disk so future loads take the fast path.
 		bmp = DecodeDC6FrameToBitmap(dc6Path, direction, frame, Pal::GetPalette(GetGlobalPalette()));
-		if (bmp)
+		if (bmp && Pal::IsRegistered(GetGlobalPalette()))
 		{
+			// Persist ONLY when the decode used the genuinely-requested palette.
+			// If GetPalette substituted a fallback (requested palette missing
+			// from this asset set), keep the bitmap in-memory-only: writing it
+			// would permanently poison the disk cache with wrong-palette output
+			// that later runs load verbatim, never re-decoding. (This exact
+			// poisoning -- SKY absent in PD2 -> all-zero palette -> all-black
+			// PNGs cached to disk -- was the root cause of the "solid black
+			// screen": every layer of the pipeline was correct, faithfully
+			// drawing black-on-black images from a poisoned cache.)
 			MakeDirsForFile(pngPath);
 			al_save_bitmap(pngPath, bmp);
 		}
