@@ -676,6 +676,11 @@ struct OpenD2ConfigStrc
 
 	// Editor mode: enable F12 editor overlay (requires ENABLE_EDITOR at compile time)
 	BYTE bEditorEnabled;
+
+	// Dev shortcut: skip trademark/main menu/char select and load this save
+	// (by character name, matching a Save/<name>.d2s file) directly into the
+	// game. Empty = disabled (normal boot flow).
+	char szQuickChar[MAX_D2PATH];
 };
 
 /**
@@ -830,6 +835,11 @@ public:
 	// Animation-specific calls (cannot be applied to tokens)
 	virtual void SetFramerate(int framerate) = 0;
 	virtual void SetAnimationLoop(bool bLoop) = 0;
+	// Uniformly scales an animation's drawn frame size (and its per-frame
+	// offsets) around its SetDrawCoords position. Default 1.0/1.0 (native
+	// size). Lets a scene of animated sprites (e.g. CharCreate's hero
+	// portraits) zoom in lockstep with a stretched background.
+	virtual void SetAnimationScale(float scaleX, float scaleY) = 0;
 	virtual void AddAnimationFinishedCallback(void *extraData, AnimationFinishCallback callback) = 0;
 	virtual void AddAnimationFrameCallback(int32_t frame, void *extraData, AnimationFrameCallback callback) = 0;
 	virtual void RemoveAnimationFinishCallbacks() = 0;

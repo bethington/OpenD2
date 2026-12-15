@@ -331,6 +331,13 @@ namespace FS
 				add = 1;
 			}
 
+			// terminal is meant to be inclusive (every search path gets tried),
+			// but the loop below stops as soon as i == terminal. Nudge it one
+			// step past start so the final path in the direction of travel
+			// (FS_HOMEPATH on a read, FS_MODPATH on a write) isn't silently
+			// skipped.
+			terminal += add;
+
 			for (int i = start; i != terminal; i += add)
 			{
 				D2Lib::strncpyz(path, pszPaths[i], MAX_D2PATH_ABSOLUTE);
@@ -354,7 +361,7 @@ namespace FS
 
 		if (mode == FS_READ && mpqFileHandle == INVALID_HANDLE)
 		{ // try one more time to find it
-			for (int i = FS_MAXPATH - 1; i != 0; i--)
+			for (int i = FS_MAXPATH - 1; i >= 0; i--)
 			{
 				D2Lib::strncpyz(path, pszPaths[i], MAX_D2PATH_ABSOLUTE);
 				strcat(path, filepathBuffer);
@@ -439,7 +446,11 @@ namespace FS
 		D2_LockMutex(pSource->mut);
 		if (pSource->bLoadedFromMPQ)
 		{
-			result = MPQ::ReadFile(pSource->mpq, pSource->mpqFileHandle, (BYTE *)buffer, dwBufferLen);
+			// MPQ::ReadFile's length parameter is the destination buffer's
+			// total CAPACITY (it refuses to read if smaller than the file),
+			// not fread's per-element size -- multiply to match the fread
+			// semantics callers actually use (element size * count).
+			result = MPQ::ReadFile(pSource->mpq, pSource->mpqFileHandle, (BYTE *)buffer, (DWORD)(dwBufferLen * dwCount));
 		}
 		else
 		{

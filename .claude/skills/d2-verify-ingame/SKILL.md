@@ -17,19 +17,48 @@ Windows-only. The game is a DirectX/Allegro5 app; drive it and observe.
 ## Launch
 
 ```
-build_allegro\Debug\game.exe -w -log +basepath=c:/Users/benam/source/cpp/OpenD2
+build_allegro\Debug\game.exe -w -log +basepath=C:/Diablo2/ProjectD2 +homepath=C:/Diablo2
 ```
 Set working directory to `build_allegro\Debug` (logs write to CWD). `-w` = windowed
-(pins to primary monitor at ~(80,80)); `-log` enables logging.
+(pins to primary monitor at ~(80,80)); `-log` enables logging. `basepath` MUST point
+at the real PD2-S12 install (`C:/Diablo2/ProjectD2`) — this project only targets
+PD2-S12, not vanilla LoD or OpenD2's own bundled test data. Pointing basepath
+anywhere else silently loads the wrong assets (no PD2-S12 branding, and at least
+one screen — CharCreate — renders with corrupted/inverted colors under OpenD2's
+bundled data due to a palette mismatch). `homepath` must point at `C:/Diablo2`
+(the vanilla-LOD root, sibling of `ProjectD2`) so CharSelect finds the user's
+real save games at `C:\Diablo2\Save` — `Pal-PT` (Lv92 Paladin) is the designated
+primary test character. `.vscode/settings.json`'s `d2.basepath`/`d2.homepath`
+already carry these values for the "D2 Debug"/"D2 Release"/"Map Viewer" launch
+configs, so any of those work too.
 
 If a build fails with `C1041: cannot open program database ... vc143.pdb`, an
 orphaned `cl.exe` from an interrupted build holds the PDB — kill it
 (`Stop-Process -Name cl -Force`) and rebuild.
 
-## Capturing the screen (CRITICAL: it's a D3D surface)
+## Capturing the screen — press F9 in-game (PREFERRED)
 
-- Window-capture / PrintWindow returns BLACK (can't grab the D3D backbuffer).
-  You MUST use monitor-region capture via .NET `Graphics.CopyFromScreen`.
+The game has a built-in screenshot key: **F9** dumps the exact current backbuffer
+to `Screenshots/D2_<timestamp>_<counter>.png` relative to CWD (so
+`build_allegro\Debug\Screenshots\` when launched per the Launch section above).
+This is pixel-perfect, exact 1280x720 resolution, and has ZERO DPI/window-geometry
+ambiguity — just `Read` the PNG directly. Use this for ALL render-output
+verification going forward; it replaced the OS-level capture approach below, which
+is now a fallback only.
+
+To trigger it programmatically (e.g. from an automation script), send a `KEYEVENTF`
+down+up for VK_F9 (0x78) to the focused game window. PrintScreen also works as a
+secondary trigger but is unreliable: modern Windows' Game Bar/Snipping Tool often
+intercepts it system-wide before any app sees it, and many keyboard/driver combos
+never fire a KEY_DOWN for it at all (only KEY_UP).
+
+## Capturing the screen — OS-level fallback (CRITICAL: it's a D3D surface)
+
+Only needed now for things F9 can't show you (e.g. confirming the OS actually
+delivered a click, or capturing OS-level dialogs). Window-capture / PrintWindow
+CAN return black for this D3D/Allegro surface depending on driver state — prefer
+monitor-region capture via .NET `Graphics.CopyFromScreen` if window-capture looks
+wrong.
 - The display is 125% DPI-scaled, and this creates TWO distinct coordinate
   spaces. Get them right or every click misses:
   - CAPTURE: `CopyFromScreen(64, 64, ...)` — the client area starts near (64,64)
@@ -37,7 +66,8 @@ orphaned `cl.exe` from an interrupted build holds the PDB — kill it
     shows the game's 1280x720 render roughly 1:1 with GAME pixels.
   - CLICK: the game's mouse space = game-render coords (0..1280, 0..720). To
     click a game feature at (gx,gy): `SetCursorPos(64 + gx*0.8, 64 + gy*0.8)`.
-    (The 0.8 = 1/1.25 DPI factor.)
+    (The 0.8 = 1/1.25 DPI factor.) This transform is still needed for CLICKING
+    regardless of which capture method you verify with.
   - DO NOT click at raw capture-image pixel offsets — capture is ~1.25x the game
     coord for in-world features. When unsure, add a temporary debug-HUD readout
     of an on-screen anchor and calibrate against it (see below).

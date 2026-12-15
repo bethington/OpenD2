@@ -49,19 +49,24 @@ void DCCReference::GetGraphicsData(void** pixels, int32_t frame,
 		*height = dccFile.directions[direction].frames[frame].dwHeight;
 	}
 
-	// The destination rectangle is oriented from the upper left corner, but whenever we do a draw call,
-	// we are orienting from the "base point" of the token's DCC files. So we need to correct that.
+	// The decoder (DCC::MakeFrames) emits every frame as a DIRECTION-box-sized
+	// bitmap with the frame's cells already placed at their direction-relative
+	// positions — so the bitmap's (0,0) always corresponds to the direction
+	// box origin (nMinX, nMinY), which is expressed relative to the unit's
+	// anchor point. The offsets here must therefore be that per-direction
+	// constant, NOT a per-frame value: mixing in per-frame xoffset/yoffset/
+	// height (as this previously did) shifts each COF component layer by a
+	// different amount and tears the composited character apart vertically.
+	// Retail draws every COF layer at the same unit anchor and lets each
+	// DCC's own box offsets do the alignment — no per-layer compensation.
 	if (offsetX)
 	{
-		*offsetX = -(dccFile.directions[direction].frames[frame].nMinX - dccFile.directions[direction].nMinX);
-		*offsetX += dccFile.directions[direction].frames[frame].nXOffset;
+		*offsetX = dccFile.directions[direction].nMinX;
 	}
 
 	if (offsetY)
 	{
-		*offsetY = -(dccFile.directions[direction].frames[frame].nMinY - dccFile.directions[direction].nMinY);
-		*offsetY += dccFile.directions[direction].frames[frame].nYOffset;
-		*offsetY -= dccFile.nDirectionH[direction] - 1;
+		*offsetY = dccFile.directions[direction].nMinY;
 	}
 }
 
@@ -155,7 +160,7 @@ void* DCCReference::LoadSingleDirection(unsigned int direction, AnimTextureAlloc
 	g_frameYOffsets = yOffsetForFrame[direction];
 	g_directionWidth = &tempDirectionWidth;
 	g_directionHeight = &tempDirectionHeight;
-	DCC::DecodeDirection(&dccFile, 0, [](unsigned int width, unsigned int height) {
+	DCC::DecodeDirection(&dccFile, direction, [](unsigned int width, unsigned int height) {
 		g_newData = g_allocator(width, height);
 	}, [](BYTE* bitmap, uint32_t frameNum, int32_t frameX, int32_t frameY, uint32_t frameW, uint32_t frameH) {
 		g_frameXOffsets[frameNum] = frameX;
@@ -182,7 +187,7 @@ void* DCCReference::LoadSingleDirection(unsigned int direction, AnimTextureAlloc
 	g_frameYOffsets = yOffsetForFrame[direction];
 	g_directionWidth = &tempDirectionWidth;
 	g_directionHeight = &tempDirectionHeight;
-	DCC::DecodeDirection(&dccFile, 0, [](BYTE* bitmap, uint32_t frameNum, int32_t frameX, int32_t frameY,
+	DCC::DecodeDirection(&dccFile, direction, [](BYTE* bitmap, uint32_t frameNum, int32_t frameX, int32_t frameY,
 		uint32_t frameW, uint32_t frameH) {
 			g_frameXOffsets[frameNum] = g_frameStart/* + frameX*/;
 			g_frameYOffsets[frameNum] = frameY;
@@ -199,6 +204,16 @@ void* DCCReference::LoadSingleDirection(unsigned int direction, AnimTextureAlloc
 	bAreGraphicsLoadedForDirection[direction] = true;
 	loadedGraphicsForDirection[direction] = g_newData;
 
+	// DCC::DecodeDirection (just called above) lazily parses the file header
+	// on its FIRST invocation (DCC::LoadHeader, gated by animation->headerLoaded) --
+	// LoadAnimation itself never populates dccFile.header. So directionCount
+	// (read in LoadDCCFile, before any decode ever ran) is always stale/0 on
+	// entry to this function; refresh it now that a decode has guaranteed the
+	// header is loaded, so the NEXT call's cache-gate check (directionCount
+	// <= 0 above) actually routes through the per-direction slots instead of
+	// re-forcing direction 0 forever.
+	directionCount = dccFile.header.nNumberDirections;
+
 	return g_newData;
 }
 
@@ -206,6 +221,12 @@ void DCCReference::LoadDCCFile()
 {
 	DCC::LoadAnimation(dccHandleName, &dccFile);
 	bLoaded = true;
+
+	// NOTE: dccFile.header.nNumberDirections isn't populated yet at this point
+	// -- DCC::LoadAnimation (the active PAUL_SIRAMY_DCC path) only loads raw
+	// bytes; the header is parsed lazily by DCC::LoadHeader on the first call
+	// to DCC::DecodeDirection. directionCount is set for real in
+	// LoadSingleDirection, right after that first decode.
 }
 
 /**
@@ -697,8 +718,11 @@ void ITokenReference::SetTokenName(const char* _tokenName)
 
 void ITokenReference::LoadCOF(unsigned int mode, unsigned int hitclass)
 {
+	// A missing COF is normal for many monster/NPC tokens (see
+	// GetNumberOfFrames/GetNumberOfDirections below) — callers already treat
+	// INVALID_HANDLE as "no COF, fall back to DCC-only data", so this must not
+	// be fatal.
 	cofFiles[mode][hitclass] = COF::Register(GetTokenDataFolder(), GetTokenName(), GetModeName(mode), GetHitclassName(hitclass));
-	Log_ErrorAssertVoidReturn(cofFiles[mode][hitclass] != INVALID_HANDLE);
 }
 
 IGraphicsReference* ITokenReference::GetTokenGraphic(unsigned int component, unsigned int hitclass,

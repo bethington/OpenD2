@@ -1,6 +1,16 @@
 #include "Diablo2.hpp"
+#include "Logging.hpp"
 #include "imgui.h"
 #include "imgui_impl_allegro5.h"
+#include <ctime>
+
+#ifdef _WIN32
+#include <direct.h>
+#define MKDIR(path) _mkdir(path)
+#else
+#include <sys/stat.h>
+#define MKDIR(path) mkdir(path, 0755)
+#endif
 
 // ImGui overlay toggle (engine-level, toggled by F12)
 bool g_showImGuiOverlay = false;
@@ -11,6 +21,47 @@ bool g_showImGuiOverlay = false;
 namespace Window
 {
 	ALLEGRO_EVENT_QUEUE *GetEventQueue();
+	ALLEGRO_DISPLAY *GetDisplay();
+}
+
+/*
+ *	Saves the current backbuffer to a timestamped PNG under ./Screenshots/
+ *	(relative to the process's CWD, same convention as debug.log). Engine-
+ *	level (not gated by any game command), mirroring retail D2's own
+ *	screenshot key -- lets anyone grab exactly what's currently on screen
+ *	without fighting OS-level DPI/window-geometry capture quirks.
+ */
+static void SaveScreenshot()
+{
+	ALLEGRO_DISPLAY *display = Window::GetDisplay();
+	if (!display)
+		return;
+
+	ALLEGRO_BITMAP *backbuffer = al_get_backbuffer(display);
+	if (!backbuffer)
+		return;
+
+	MKDIR("Screenshots");
+
+	time_t now = time(nullptr);
+	struct tm *lt = localtime(&now);
+	static int nCounter = 0;
+
+	char szPath[512];
+	snprintf(szPath, sizeof(szPath), "Screenshots/D2_%04d%02d%02d_%02d%02d%02d_%02d.png",
+		lt->tm_year + 1900, lt->tm_mon + 1, lt->tm_mday,
+		lt->tm_hour, lt->tm_min, lt->tm_sec, nCounter++ % 100);
+
+	// Clone off the display bitmap before saving -- al_save_bitmap on a live
+	// display-bound bitmap works on most drivers but cloning to a memory
+	// bitmap first is the portable/safe idiom.
+	ALLEGRO_BITMAP *snapshot = al_clone_bitmap(backbuffer);
+	if (snapshot)
+	{
+		al_save_bitmap(szPath, snapshot);
+		al_destroy_bitmap(snapshot);
+		Log::Print(PRIORITY_MESSAGE, "Screenshot saved: %s", szPath);
+	}
 }
 
 namespace IN
@@ -204,6 +255,20 @@ namespace IN
 			{
 				if (pOpenConfig->bEditorEnabled)
 					g_showImGuiOverlay = !g_showImGuiOverlay;
+				continue;
+			}
+
+			// Screenshot key dumps the current backbuffer to disk (engine-
+			// level, always available -- matches retail D2's own screenshot
+			// key). F9 is the primary binding: modern Windows' Game
+			// Bar/Snipping Tool frequently intercepts PrintScreen system-wide
+			// before ANY application's input queue sees it, so PrintScreen is
+			// kept only as a secondary attempt (KEY_UP -- many keyboard/driver
+			// combos never fire a KEY_DOWN for it at all).
+			if ((ev.type == ALLEGRO_EVENT_KEY_DOWN && ev.keyboard.keycode == ALLEGRO_KEY_F9) ||
+				(ev.type == ALLEGRO_EVENT_KEY_UP && ev.keyboard.keycode == ALLEGRO_KEY_PRINTSCREEN))
+			{
+				SaveScreenshot();
 				continue;
 			}
 

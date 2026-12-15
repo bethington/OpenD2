@@ -39,6 +39,16 @@ static const char *szAnimNameSpecial[CCA_MAX] = {
 	"bws",
 };
 
+// The hero portraits/fire were hand-placed in the background's native 800x600
+// design space; the background itself now stretches 1.6x (=1280/800) to fill
+// the 1280x720 window like every other menu, so the "scene" elements (but not
+// the overlay UI: title/buttons/name entry, which stay native size) need the
+// same 1.6x scale plus the background's -120 vertical crop offset to stay
+// visually attached to the art.
+#define CC_SCALE 1.6f
+#define CC_SX(designX) ((int)((designX) * CC_SCALE))
+#define CC_SY(designY) ((int)((designY) * CC_SCALE) - 120)
+
 void CharCreateData::OnCharacterCameForward(class IRenderObject *caller, void *extraData)
 {
 	CharCreateData *data = (CharCreateData *)extraData;
@@ -72,9 +82,14 @@ namespace D2Menus
 		fireGraphic = engine->graphics->CreateReference("data\\global\\ui\\FrontEnd\\fire.DC6", UsagePolicy_SingleUse);
 
 		backgroundTexture->AttachCompositeTextureResource(backgroundGraphic, 0, -1);
-		backgroundTexture->SetDrawCoords(0, 0, 800, 600);
+		// Fill-and-crop: scale 800x600 to fill 1280x720 (matches Main/CharSelect).
+		// The hero portraits and fire below are hand-placed in that same 800x600
+		// design space and scaled up by the same 1.6x (see CC_SCALE) so they stay
+		// visually attached to the (now larger) background art.
+		backgroundTexture->SetDrawCoords(0, -120, 1280, 960);
 		fireAnimation->AttachAnimationResource(fireGraphic, true);
-		fireAnimation->SetDrawCoords(375, -80, 0, 0);
+		fireAnimation->SetAnimationScale(CC_SCALE, CC_SCALE);
+		fireAnimation->SetDrawCoords(CC_SX(375), CC_SY(333), 0, 0);
 		fireAnimation->SetDrawMode(3);
 
 		engine->graphics->DeleteReference(backgroundGraphic);
@@ -95,9 +110,11 @@ namespace D2Menus
 		chooseClassTitle->AttachFontResource(D2Client_GetFont30());
 		chooseClassTitle->SetText(szChooseClassStr);
 
+		// Title stays at native font size (overlay UI, not part of the scaled
+		// scene) -- just recentered for the wider 1280 canvas.
 		int w;
 		chooseClassTitle->GetDrawCoords(nullptr, nullptr, &w, nullptr);
-		chooseClassTitle->SetDrawCoords(400 - (w / 2), 25, 0, 0);
+		chooseClassTitle->SetDrawCoords(640 - (w / 2), 25, 0, 0);
 
 		chosenClassName = engine->renderer->AllocateObject(1);
 		chosenClassName->AttachFontResource(D2Client_GetFont30());
@@ -155,47 +172,47 @@ namespace D2Menus
 			{
 			case D2CLASS_AMAZON:
 				CreateData[i].nDrawXPos = 100;
-				CreateData[i].nDrawYPos = -70;
+				CreateData[i].nDrawYPos = 315;
 				CreateData[i].szCharClassName = engine->TBL_FindStringFromIndex(4011);
 				CreateData[i].szCharClassDescription = engine->TBL_FindStringFromIndex(5128);
 				break;
 			case D2CLASS_SORCERESS:
 				CreateData[i].nDrawXPos = 626;
-				CreateData[i].nDrawYPos = -70;
+				CreateData[i].nDrawYPos = 342;
 				CreateData[i].nSpecialYOffset = 85;
 				CreateData[i].szCharClassName = engine->TBL_FindStringFromIndex(4010);
 				CreateData[i].szCharClassDescription = engine->TBL_FindStringFromIndex(5131);
 				break;
 			case D2CLASS_NECROMANCER:
 				CreateData[i].nDrawXPos = 301;
-				CreateData[i].nDrawYPos = -70;
+				CreateData[i].nDrawYPos = 332;
 				CreateData[i].nSpecialYOffset = -60;
 				CreateData[i].szCharClassName = engine->TBL_FindStringFromIndex(4009);
 				CreateData[i].szCharClassDescription = engine->TBL_FindStringFromIndex(5129);
 				break;
 			case D2CLASS_PALADIN:
 				CreateData[i].nDrawXPos = 520;
-				CreateData[i].nDrawYPos = -70;
+				CreateData[i].nDrawYPos = 343;
 				CreateData[i].nSpecialYOffset = 54;
 				CreateData[i].szCharClassName = engine->TBL_FindStringFromIndex(4008);
 				CreateData[i].szCharClassDescription = engine->TBL_FindStringFromIndex(5132);
 				break;
 			case D2CLASS_BARBARIAN:
 				CreateData[i].nDrawXPos = 400;
-				CreateData[i].nDrawYPos = -70;
+				CreateData[i].nDrawYPos = 344;
 				CreateData[i].nSpecialYOffset = 30;
 				CreateData[i].szCharClassName = engine->TBL_FindStringFromIndex(4007);
 				CreateData[i].szCharClassDescription = engine->TBL_FindStringFromIndex(5130);
 				break;
 			case D2CLASS_DRUID:
 				CreateData[i].nDrawXPos = 720;
-				CreateData[i].nDrawYPos = -50;
+				CreateData[i].nDrawYPos = 347;
 				CreateData[i].szCharClassName = engine->TBL_FindStringFromIndex(4012); // in classic strings, wtf? :D
 				CreateData[i].szCharClassDescription = engine->TBL_FindStringFromIndex(22518);
 				break;
 			case D2CLASS_ASSASSIN:
 				CreateData[i].nDrawXPos = 232;
-				CreateData[i].nDrawYPos = -50;
+				CreateData[i].nDrawYPos = 341;
 				CreateData[i].szCharClassName = engine->TBL_FindStringFromIndex(4013); // in classic strings, wtf? :D
 				CreateData[i].szCharClassDescription = engine->TBL_FindStringFromIndex(22519);
 				break;
@@ -204,8 +221,10 @@ namespace D2Menus
 			// set our state to be idle
 			CreateData[i].status = CCA_IdleBack;
 			CreateData[i].displayObject->AttachAnimationResource(CreateData[i].animationHandle[CCA_IdleBack], true);
-			CreateData[i].displayObject->SetDrawCoords(CreateData[i].nDrawXPos, CreateData[i].nDrawYPos, 0, 0);
-			CreateData[i].specialAnimationObject->SetDrawCoords(CreateData[i].nDrawXPos, CreateData[i].nDrawYPos, 0, 0);
+			CreateData[i].displayObject->SetAnimationScale(CC_SCALE, CC_SCALE);
+			CreateData[i].displayObject->SetDrawCoords(CC_SX(CreateData[i].nDrawXPos), CC_SY(CreateData[i].nDrawYPos), 0, 0);
+			CreateData[i].specialAnimationObject->SetAnimationScale(CC_SCALE, CC_SCALE);
+			CreateData[i].specialAnimationObject->SetDrawCoords(CC_SX(CreateData[i].nDrawXPos), CC_SY(CreateData[i].nDrawYPos), 0, 0);
 			if (i == D2CLASS_NECROMANCER || i == D2CLASS_SORCERESS)
 			{
 				CreateData[i].specialAnimationObject->SetDrawMode(3);
@@ -344,8 +363,9 @@ namespace D2Menus
 		{
 			chosenClassName->SetText(CreateData[m_nHighlightedClass].szCharClassName);
 			chosenClassDescription->SetText(CreateData[m_nHighlightedClass].szCharClassDescription);
-			chosenClassName->SetTextAlignment(0, 75, 800, 600, ALIGN_CENTER, ALIGN_TOP);
-			chosenClassDescription->SetTextAlignment(0, 105, 800, 600, ALIGN_CENTER, ALIGN_TOP);
+			// Overlay UI text, native size -- just widened for the 1280 canvas.
+			chosenClassName->SetTextAlignment(0, 75, 1280, 60, ALIGN_CENTER, ALIGN_TOP);
+			chosenClassDescription->SetTextAlignment(0, 105, 1280, 60, ALIGN_CENTER, ALIGN_TOP);
 
 			chosenClassName->Draw();
 			chosenClassDescription->Draw();

@@ -38,6 +38,7 @@ private:
 	bool m_animLoop;
 	int *m_frameOffsetX;
 	int *m_frameOffsetY;
+	float m_animScaleX, m_animScaleY; // 1.0/1.0 = native size (default)
 
 	// RT_FONT_TEXT: font + text (temporary: uses Allegro built-in font)
 	IGraphicsReference *m_fontRef;
@@ -119,6 +120,7 @@ public:
 	virtual void SetTextColor(int color) override;
 	virtual void SetFramerate(int framerate) override;
 	virtual void SetAnimationLoop(bool bLoop) override;
+	virtual void SetAnimationScale(float scaleX, float scaleY) override;
 	virtual void AddAnimationFinishedCallback(void *extraData, AnimationFinishCallback callback) override;
 	virtual void AddAnimationFrameCallback(int32_t frame, void *extraData, AnimationFrameCallback callback) override;
 	virtual void RemoveAnimationFinishCallbacks() override;

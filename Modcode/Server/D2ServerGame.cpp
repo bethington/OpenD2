@@ -24,6 +24,7 @@ D2ServerGame::D2ServerGame()
 	  m_nCurrentLevel(0),
 	  m_playerPathLen(0),
 	  m_playerPathIndex(0),
+	  m_playerMoveAccum(0),
 	  m_numNPCs(0),
 	  m_dwPlayerAttackTarget(0),
 	  m_nPlayerAttackCooldown(0)
@@ -395,24 +396,7 @@ void D2ServerGame::HandleClientPacket(D2Packet *pPacket)
 			// straight-line movement inside UpdatePlayers if no grid/path.
 			StartPlayerPath(pPlayer, wTargetX, wTargetY, bRunning);
 
-			// Send PLAYERMOVECOORD to client
-			// Format: BYTE type(0x0F), BYTE unitType, DWORD unitId, BYTE moveType,
-			//         WORD targetX, WORD targetY, 0x00, WORD currentX, WORD currentY
-			D2Packet response;
-			memset(&response, 0, sizeof(response));
-			response.nPacketType = D2SPACKET_PLAYERMOVECOORD;
-
-			BYTE *rdata = (BYTE *)&response;
-			*(rdata + 1) = UNIT_PLAYER;
-			*(DWORD *)(rdata + 2) = pPlayer->dwUnitId;
-			*(rdata + 6) = bRunning ? 0x17 : 0x01;
-			*(WORD *)(rdata + 7) = wTargetX;
-			*(WORD *)(rdata + 9) = wTargetY;
-			*(rdata + 11) = 0x00;
-			*(WORD *)(rdata + 12) = pPlayer->wX;
-			*(WORD *)(rdata + 14) = pPlayer->wY;
-
-			SendToClient(&response);
+			SendPlayerMoveCoord(pPlayer, bRunning);
 		}
 		break;
 	}
@@ -491,6 +475,55 @@ void D2ServerGame::SendToClient(D2Packet *pPacket)
 }
 
 /*
+ *	Send PLAYERMOVECOORD with the player's CURRENT tile + final target.
+ *	Format: BYTE type(0x0F), BYTE unitType, DWORD unitId, BYTE moveType,
+ *	        WORD targetX, WORD targetY, 0x00, WORD currentX, WORD currentY
+ */
+void D2ServerGame::SendPlayerMoveCoord(D2UnitStrc *pPlayer, bool bRunning)
+{
+	D2Packet response;
+	memset(&response, 0, sizeof(response));
+	response.nPacketType = D2SPACKET_PLAYERMOVECOORD;
+
+	// Target = the next CORNER of the path (the node where direction next
+	// changes), not the final destination. Retail paths are corner waypoints
+	// and facing points at the current waypoint (PATH_CalcDirectionAndAngle),
+	// so the client's facing stays constant along straight runs instead of
+	// wobbling with each per-subtile step.
+	WORD wCornerX = pPlayer->wTargetX;
+	WORD wCornerY = pPlayer->wTargetY;
+	if (m_playerPathIndex < m_playerPathLen)
+	{
+		int i = m_playerPathIndex;
+		int px = (int)pPlayer->wX, py = (int)pPlayer->wY;
+		int dx = (int)m_playerPath[i].x - px;
+		int dy = (int)m_playerPath[i].y - py;
+		while (i + 1 < m_playerPathLen)
+		{
+			int ndx = (int)m_playerPath[i + 1].x - (int)m_playerPath[i].x;
+			int ndy = (int)m_playerPath[i + 1].y - (int)m_playerPath[i].y;
+			if (ndx != dx || ndy != dy)
+				break; // direction changes after node i -> i is the corner
+			i++;
+		}
+		wCornerX = (WORD)m_playerPath[i].x;
+		wCornerY = (WORD)m_playerPath[i].y;
+	}
+
+	BYTE *rdata = (BYTE *)&response;
+	*(rdata + 1) = UNIT_PLAYER;
+	*(DWORD *)(rdata + 2) = pPlayer->dwUnitId;
+	*(rdata + 6) = bRunning ? 0x17 : 0x01;
+	*(WORD *)(rdata + 7) = wCornerX;
+	*(WORD *)(rdata + 9) = wCornerY;
+	*(rdata + 11) = 0x00;
+	*(WORD *)(rdata + 12) = pPlayer->wX;
+	*(WORD *)(rdata + 14) = pPlayer->wY;
+
+	SendToClient(&response);
+}
+
+/*
  *	Update all player units.
  *	Moves players toward their target position each tick.
  */
@@ -506,17 +539,32 @@ void D2ServerGame::UpdatePlayers()
 
 	bool bArrived = false;
 
+	bool bRunning = (pPlayer->dwMode == PLRMODE_RN);
+
+	// Retail ground speed (charstats.txt): walk 6 / run 9 subtiles per
+	// second at 25 ticks per second. Accumulate velocity each tick and
+	// consume one path node per full subtile; the client interpolates the
+	// sub-tile remainder. (Previously 1 node/tick = 25 subtiles/sec, ~4x
+	// retail, which made walking look like sliding.)
+	int nVelocity = bRunning ? 9 : 6;
+	m_playerMoveAccum += nVelocity;
+	if (m_playerMoveAccum < SERVER_TICK_ACCUM)
+		return; // mid-subtile this tick
+	m_playerMoveAccum -= SERVER_TICK_ACCUM;
+
 	if (m_playerPathIndex < m_playerPathLen)
 	{
-		// Follow the A* path: advance one node per tick (two when running).
-		int speed = (pPlayer->dwMode == PLRMODE_RN) ? 2 : 1;
-		for (int s = 0; s < speed && m_playerPathIndex < m_playerPathLen; s++)
-		{
-			D2PathStep step = m_playerPath[m_playerPathIndex++];
-			pPlayer->wX = (WORD)step.x;
-			pPlayer->wY = (WORD)step.y;
-		}
+		// Follow the A* path: advance one node per accumulated subtile.
+		D2PathStep step = m_playerPath[m_playerPathIndex++];
+		pPlayer->wX = (WORD)step.x;
+		pPlayer->wY = (WORD)step.y;
 		bArrived = (m_playerPathIndex >= m_playerPathLen);
+
+		// Stream the new tile every tick so the client has something to
+		// interpolate toward mid-walk (mirrors UpdateMonsters/NPCMOVECOORD) —
+		// without this the client's wX/wY never changes until PLAYERSTOP.
+		if (!bArrived)
+			SendPlayerMoveCoord(pPlayer, bRunning);
 	}
 	else if (pPlayer->wX == pPlayer->wTargetX && pPlayer->wY == pPlayer->wTargetY)
 	{
@@ -526,7 +574,7 @@ void D2ServerGame::UpdatePlayers()
 	{
 		// No path available (no grid, or A* found none): fall back to the
 		// original straight-line step so movement never fully breaks.
-		int speed = (pPlayer->dwMode == PLRMODE_RN) ? 2 : 1;
+		int speed = 1;
 		int dx = (int)pPlayer->wTargetX - (int)pPlayer->wX;
 		int dy = (int)pPlayer->wTargetY - (int)pPlayer->wY;
 		if (dx > speed) dx = speed;
@@ -548,6 +596,9 @@ void D2ServerGame::UpdatePlayers()
 		}
 		if (pPlayer->wX == pPlayer->wTargetX && pPlayer->wY == pPlayer->wTargetY)
 			bArrived = true;
+
+		if (!bArrived)
+			SendPlayerMoveCoord(pPlayer, bRunning);
 	}
 
 	if (bArrived)
@@ -586,6 +637,13 @@ void D2ServerGame::StartPlayerPath(D2UnitStrc *pPlayer, WORD wTargetX, WORD wTar
 	(void)bRunning;
 	m_playerPathLen = 0;
 	m_playerPathIndex = 0;
+
+	// Prime the accumulator so the first node advances on the next tick.
+	// Retail integrates velocity the same tick the mode is set
+	// (ANIM_SetUnitMode -> PATH_SetVelocityFromDirection), so movement is
+	// visible immediately; starting from zero here would leave the walk
+	// animation playing in place for ~4 ticks before the first step.
+	m_playerMoveAccum = SERVER_TICK_ACCUM;
 
 	if (!m_collision.IsBuilt())
 		return;

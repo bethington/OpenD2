@@ -39,6 +39,12 @@ private:
 	int m_playerPathLen;
 	int m_playerPathIndex;
 
+	// Ground-speed accumulator (retail: charstats.txt walk 6 / run 9
+	// subtiles per second against the 25Hz tick). One path node is consumed
+	// each time a full subtile of velocity has accumulated.
+	static const int SERVER_TICK_ACCUM = 25; // accumulator units per subtile (= tick rate)
+	int m_playerMoveAccum;
+
 	// Town NPCs (S05). Spawned on init; ASSIGNNPC packets are sent from a
 	// scheduled event (S08) once the client is ready (a few ticks in), since
 	// the local client game is created after the server's first frames.
@@ -96,6 +102,12 @@ private:
 
 	// Begin walking/running the local player to a target tile using A*.
 	void StartPlayerPath(D2UnitStrc *pPlayer, WORD wTargetX, WORD wTargetY, bool bRunning);
+
+	// Streams the player's current tile to the client (PLAYERMOVECOORD). Called
+	// once when a move starts and then every tick while following the path, the
+	// same way UpdateMonsters streams NPCMOVECOORD per node — without this the
+	// client's wX/wY (what it interpolates toward) never changes mid-walk.
+	void SendPlayerMoveCoord(D2UnitStrc *pPlayer, bool bRunning);
 
 	// S05: spawn the Act 1 town NPCs and (once the client is ready) tell the
 	// client about them via ASSIGNNPC.

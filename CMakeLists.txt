@@ -275,6 +275,35 @@ if(BUILD_TOOLS)
 		set_target_properties(d2conform PROPERTIES LINK_FLAGS /SUBSYSTEM:CONSOLE)
 	endif()
 
+	# d2conform_draft - single-candidate draft runner for the automated OpenD2
+	# port pipeline (ghidra-mcp fun-doc's port_pipeline.py). Compiles and runs
+	# EXACTLY ONE staged, unproven candidate from
+	# Tools/d2conform/_generated_candidates/ against its own draft vector file.
+	# Deliberately isolated from d2conform's hand-maintained dispatch
+	# (d2conform.cpp) and from Shared/ -- an unproven draft must never be
+	# reachable from the production game/D2Common/D2Server targets or from the
+	# committed conformance suite. Off by default; the pipeline configures with
+	# -DD2CONFORM_ENABLE_DRAFTS=ON. EXCLUDE_FROM_ALL so a routine full/ALL_BUILD
+	# never compiles whatever draft happens to be staged.
+	option(D2CONFORM_ENABLE_DRAFTS "Build the single-candidate draft port runner (fun-doc automation only)" OFF)
+	if(D2CONFORM_ENABLE_DRAFTS)
+		message(STATUS "Including d2conform_draft.exe (draft port pipeline)")
+		add_executable(d2conform_draft EXCLUDE_FROM_ALL
+			Tools/d2conform/_generated_candidates/draft_runner.cpp)
+		set_target_properties(d2conform_draft PROPERTIES OUTPUT_NAME d2conform_draft)
+		set_target_properties(d2conform_draft PROPERTIES LINKER_LANGUAGE CXX)
+		# Explicit include of ONLY the staging dir -- never SHARED_SRC/glob, so a
+		# draft can never be silently folded into a production target.
+		target_include_directories(d2conform_draft PRIVATE
+			"${CMAKE_CURRENT_SOURCE_DIR}/Tools/d2conform/_generated_candidates")
+		target_compile_definitions(d2conform_draft PRIVATE
+			_CRT_SECURE_NO_WARNINGS
+			D2CONFORM_DRAFT_VECTOR_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Tools/d2conform/_generated_candidates")
+		if(WIN32)
+			set_target_properties(d2conform_draft PROPERTIES LINK_FLAGS /SUBSYSTEM:CONSOLE)
+		endif()
+	endif()
+
 	# Tier-2 driver stub: runs at build time when both fingerprint sets are on
 	# disk, prints "PROVEN" counts to the build log. Never fails the build:
 	# skipped entirely if Python isn't found, and the script itself always

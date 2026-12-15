@@ -469,9 +469,14 @@ namespace MPQ
 	fs_handle FetchHandle(D2MPQArchive* pMPQ, const char* szFileName)
 	{
 		DWORD dwHashIndexMask = pMPQ->dwNumHashEntries - 1;
-		DWORD dwStartIndex = HashStringSlash(pMPQ, szFileName, MPQ_HASH_TABLE_INDEX);
-		DWORD dwName1 = HashStringSlash(pMPQ, szFileName, MPQ_HASH_NAME_A);
-		DWORD dwName2 = HashStringSlash(pMPQ, szFileName, MPQ_HASH_NAME_B);
+		// The archive's on-disk hash table was built with slash->backslash
+		// conversion (retail MPQ convention), so the lookup hash must match
+		// that convention too -- HashStringSlash (no conversion) can never
+		// find a file whose requested path uses '/' (e.g. DS1 filenames from
+		// PD2-S12's level data, like "Act1/Town/TownN1.ds1").
+		DWORD dwStartIndex = HashString(pMPQ, szFileName, MPQ_HASH_TABLE_INDEX);
+		DWORD dwName1 = HashString(pMPQ, szFileName, MPQ_HASH_NAME_A);
+		DWORD dwName2 = HashString(pMPQ, szFileName, MPQ_HASH_NAME_B);
 		DWORD dwIndex;
 
 		if (!pMPQ->bOpen)

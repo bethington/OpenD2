@@ -3,6 +3,7 @@
 #include "Palette.hpp"
 #include "DCC.hpp"
 #include "DC6.hpp"
+#include "FileSystem.hpp"
 #include "Logging.hpp"
 #include "../Shared/D2DebugLog.hpp"
 #include "imgui.h"
@@ -25,6 +26,42 @@ extern bool g_showImGuiOverlay;
 
 // From EditorCompat/editor_globals.c: AnimData.d2 lookup (lazy-loaded)
 extern "C" int editor_bridge_get_anim_info(const char *basePath, const char *cofName, long *fpd, long *speed);
+extern "C" void editor_bridge_set_file_loader(int (*loader)(const char *path, char **buffer, long *buf_len));
+
+/*
+ *	Engine-FS file loader for game.exe's copy of EditorLib. Against a real
+ *	install AnimData.d2 only exists inside MPQs; the editor's loose-file IO
+ *	can't see those, so route through FS (homepath/basepath/modpath + MPQs).
+ *	Mirrors EditorBridge_FileLoader in D2Client, which registers the loader
+ *	for that module's separate EditorLib copy.
+ */
+extern "C" int Renderer_EditorFileLoader(const char *path, char **buffer, long *buf_len)
+{
+	fs_handle f;
+	size_t size = FS::Open(path, &f, FS_READ, true);
+	if (f == INVALID_HANDLE)
+		return -1;
+	if (size == 0)
+	{
+		FS::CloseFile(f);
+		return -1;
+	}
+
+	char *buf = (char *)malloc(size + 1);
+	if (buf == nullptr)
+	{
+		FS::CloseFile(f);
+		return -1;
+	}
+
+	FS::Read(f, buf, 1, size);
+	FS::CloseFile(f);
+	buf[size] = '\0';
+
+	*buffer = buf;
+	*buf_len = (long)size;
+	return 0;
+}
 
 ///////////////////////////////////////////////////////
 //
@@ -287,7 +324,7 @@ AllegroRenderObject::AllegroRenderObject()
 	  m_texture(nullptr), m_compositeBitmap(nullptr),
 	  m_animFrames(nullptr), m_animFramesOwned(false), m_animFrameCount(0), m_animCurrentFrame(0),
 	  m_lastDrawTime(0), m_animFramerate(25.0f), m_animLoop(true),
-	  m_frameOffsetX(nullptr), m_frameOffsetY(nullptr),
+	  m_frameOffsetX(nullptr), m_frameOffsetY(nullptr), m_animScaleX(1.0f), m_animScaleY(1.0f),
 	  m_tokenRef(nullptr), m_tokenMode(PLRMODE_TN), m_tokenHitClass(WC_HTH),
 	  m_tokenDirection(0), m_tokenDirty(false),
 	  m_tokenCacheCount(0), m_lastLoadedMode(-1), m_animFromCache(false),
@@ -668,6 +705,12 @@ void AllegroRenderObject::LoadTokenLayers()
 	bool modeChanged = (m_lastLoadedMode != m_tokenMode);
 	int prevFrame = m_animCurrentFrame;
 
+	if (m_type == RT_TOKEN && m_tokenRef && !strcmp(m_tokenRef->GetTokenName(), "PA"))
+	{
+		D2LOG(D2LogCat::Token, "WALK-DIAG: LoadTokenLayers ENTER mode=%d lastMode=%d modeChanged=%d dir=%d prevFrame=%d",
+			m_tokenMode, m_lastLoadedMode, (int)modeChanged, m_tokenDirection, prevFrame);
+	}
+
 	// Release previous frames (cache-backed pointers are just detached)
 	DetachAnimPointers();
 	if (m_animFrames)
@@ -687,17 +730,18 @@ void AllegroRenderObject::LoadTokenLayers()
 	if (m_frameOffsetY) { free(m_frameOffsetY); m_frameOffsetY = nullptr; }
 	m_animFrameCount = 0;
 
-	// The engine's DCC decoder only yields frames for direction 0 today, and
-	// its internal per-direction cache returns already-decoded directions
-	// through the return value without re-firing our decode callbacks — so a
-	// given DCC direction can only be captured once. We therefore decode each
-	// mode once at direction 0 and key the cache by mode alone; facing is
-	// stored (see SetAnimationDirection) but not yet rendered. Wire per-
-	// direction decode in DCCReference::LoadSingleDirection to enable 8-way
-	// facing, then switch these back to m_tokenDirection.
-	TokenAnimCache *entry = FindTokenCache(m_tokenMode, 0);
+	// m_tokenDirection is a DCC-local index (0..nDirs-1) for whatever mode set
+	// it (see MapScreenDirToDcc in D2World.cpp), but nDirs can differ between
+	// modes (e.g. town-neutral vs walk) — clamp so a stale direction from a
+	// higher-direction-count mode can't index past this mode's DCC directions.
+	int nDirs = m_tokenRef ? m_tokenRef->GetNumberOfDirections(m_tokenMode, m_tokenHitClass) : 1;
+	int decodeDir = (nDirs > 0) ? (m_tokenDirection % nDirs) : 0;
+	if (decodeDir < 0)
+		decodeDir += nDirs;
+
+	TokenAnimCache *entry = FindTokenCache(m_tokenMode, decodeDir);
 	if (entry == nullptr)
-		entry = DecodeTokenAnimation(0);
+		entry = DecodeTokenAnimation(decodeDir);
 
 	m_tokenDirty = false;
 	if (entry == nullptr || entry->frameCount <= 0)
@@ -757,7 +801,8 @@ AllegroRenderObject::TokenAnimCache *AllegroRenderObject::DecodeTokenAnimation(i
 
 	static const char *compNames[] = {"HD","TR","LG","RA","LA","RH","LH","SH","S1","S2","S3","S4","S5","S6","S7","S8"};
 
-	D2LOG(D2LogCat::Token, "LoadTokenLayers: mode=%d hc=%d dir=%d (decode dir=%d)", m_tokenMode, m_tokenHitClass, m_tokenDirection, decodeDir);
+	D2LOG(D2LogCat::Token, "LoadTokenLayers: token=%s mode=%d hc=%d dir=%d (decode dir=%d)",
+		m_tokenRef ? m_tokenRef->GetTokenName() : "?", m_tokenMode, m_tokenHitClass, m_tokenDirection, decodeDir);
 
 	int foundCount = 0;
 	for (int c = 0; c < NUM_COMPONENTS; c++)
@@ -827,7 +872,7 @@ AllegroRenderObject::TokenAnimCache *AllegroRenderObject::DecodeTokenAnimation(i
 
 			int32_t offX = 0, offY = 0;
 			uint32_t fw = 0, fh = 0;
-			layers[c].graphic->GetGraphicsData(nullptr, f, &fw, &fh, &offX, &offY);
+			layers[c].graphic->GetGraphicsData(nullptr, f, &fw, &fh, &offX, &offY, decodeDir);
 
 			int lx = offX;
 			int ly = offY;
@@ -878,7 +923,7 @@ AllegroRenderObject::TokenAnimCache *AllegroRenderObject::DecodeTokenAnimation(i
 
 			int32_t offX = 0, offY = 0;
 			uint32_t fw = 0, fh = 0;
-			layers[c].graphic->GetGraphicsData(nullptr, f, &fw, &fh, &offX, &offY);
+			layers[c].graphic->GetGraphicsData(nullptr, f, &fw, &fh, &offX, &offY, decodeDir);
 
 			al_draw_bitmap(layers[c].frames[f],
 				(float)(offX - minX), (float)(offY - minY), 0);
@@ -921,7 +966,7 @@ AllegroRenderObject::TokenAnimCache *AllegroRenderObject::DecodeTokenAnimation(i
 
 	TokenAnimCache &entry = m_tokenCache[m_tokenCacheCount++];
 	entry.mode = m_tokenMode;
-	entry.direction = decodeDir; // keyed by the decoded direction (0 today)
+	entry.direction = decodeDir;
 	entry.frames = frames;
 	entry.offsetX = offsetX;
 	entry.offsetY = offsetY;
@@ -1113,9 +1158,30 @@ void AllegroRenderObject::Draw()
 			ALLEGRO_BITMAP *frame = m_animFrames[m_animCurrentFrame];
 			if (frame)
 			{
-				float drawX = (float)(m_x + m_frameOffsetX[m_animCurrentFrame]);
-				float drawY = (float)(m_y + m_frameOffsetY[m_animCurrentFrame]);
-				al_draw_tinted_bitmap(frame, tint, drawX, drawY, 0);
+				// DC6 frame offsetY anchors the frame's BOTTOM edge, not its
+				// top: frames of a direction commonly vary in height (e.g. a
+				// fire effect's flicker) while offsetY stays put, so a plain
+				// m_y+offsetY (top-anchored) draw makes the bottom edge drift
+				// by the full height delta between frames -- visible as the
+				// whole sprite bobbing up and down. Subtracting this frame's
+				// own height keeps the bottom edge fixed, matching every
+				// other frame in the direction.
+				if (m_animScaleX == 1.0f && m_animScaleY == 1.0f)
+				{
+					float drawX = (float)(m_x + m_frameOffsetX[m_animCurrentFrame]);
+					float drawY = (float)(m_y + m_frameOffsetY[m_animCurrentFrame] - al_get_bitmap_height(frame));
+					al_draw_tinted_bitmap(frame, tint, drawX, drawY, 0);
+				}
+				else
+				{
+					float bmpW = (float)al_get_bitmap_width(frame);
+					float bmpH = (float)al_get_bitmap_height(frame);
+					float scaledH = bmpH * m_animScaleY;
+					float drawX = (float)m_x + m_frameOffsetX[m_animCurrentFrame] * m_animScaleX;
+					float drawY = (float)m_y + m_frameOffsetY[m_animCurrentFrame] * m_animScaleY - scaledH;
+					al_draw_tinted_scaled_bitmap(frame, tint, 0, 0, bmpW, bmpH,
+						drawX, drawY, bmpW * m_animScaleX, scaledH, 0);
+				}
 			}
 
 			AdvanceAnimation();
@@ -1260,8 +1326,8 @@ bool AllegroRenderObject::PixelPerfectDetection(int x, int y)
 	if (!bmp)
 		return false;
 
-	int localX = x - m_x;
-	int localY = y - m_y;
+	int localX = (int)((x - m_x) / m_animScaleX);
+	int localY = (int)((y - m_y) / m_animScaleY);
 
 	if (localX < 0 || localY < 0 ||
 		localX >= al_get_bitmap_width(bmp) ||
@@ -1282,6 +1348,12 @@ void AllegroRenderObject::SetFramerate(int framerate)
 void AllegroRenderObject::SetAnimationLoop(bool bLoop)
 {
 	m_animLoop = bLoop;
+}
+
+void AllegroRenderObject::SetAnimationScale(float scaleX, float scaleY)
+{
+	m_animScaleX = scaleX;
+	m_animScaleY = scaleY;
 }
 
 /*
@@ -1336,6 +1408,14 @@ void AllegroRenderObject::AdvanceAnimation()
 		}
 	}
 
+	if (m_type == RT_TOKEN && m_tokenRef && !strcmp(m_tokenRef->GetTokenName(), "PA"))
+	{
+		D2LOG(D2LogCat::Token, "WALK-DIAG: AdvanceAnimation mode=%d dir=%d frame %d -> %d /%d framerate=%.1f",
+			m_tokenMode, m_tokenDirection, m_animCurrentFrame,
+			finished ? (m_animLoop ? (next % m_animFrameCount) : (m_animFrameCount - 1)) : next,
+			m_animFrameCount, m_animFramerate);
+	}
+
 	if (finished)
 	{
 		m_animCurrentFrame = m_animLoop ? (next % m_animFrameCount) : (m_animFrameCount - 1);
@@ -1374,12 +1454,15 @@ void AllegroRenderObject::RemoveAnimationFinishCallbacks()
 
 void AllegroRenderObject::SetAnimationDirection(int direction)
 {
-	// Store the requested facing. The token decoder only supports direction 0
-	// right now (see LoadTokenLayers), so changing facing must NOT dirty the
-	// token — otherwise every turn re-runs a decode that yields no frames and
-	// drops the character to the fallback marker. Once per-direction decode is
-	// implemented, restore the dirty flag here to make the facing take effect.
-	m_tokenDirection = direction;
+	if (m_type == RT_TOKEN && direction != m_tokenDirection)
+	{
+		m_tokenDirection = direction;
+		m_tokenDirty = true; // LoadTokenLayers re-resolves via the (mode,direction) cache
+	}
+	else
+	{
+		m_tokenDirection = direction;
+	}
 }
 
 void AllegroRenderObject::SetTokenMode(int newMode)
@@ -1473,6 +1556,10 @@ Renderer_Allegro::Renderer_Allegro(D2GameConfigStrc *pConfig, OpenD2ConfigStrc *
 	{
 		Log::Print(PRIORITY_MESSAGE, "Loaded Exocet font from %s", fontPath);
 	}
+
+	// Register the engine-FS loader with THIS module's EditorLib copy so the
+	// AnimData.d2 lookup (frame rates) can read from open MPQ archives.
+	editor_bridge_set_file_loader(Renderer_EditorFileLoader);
 
 	Log::Print(PRIORITY_MESSAGE, "Renderer_Allegro initialized (basePath: %s)", m_basePath);
 }

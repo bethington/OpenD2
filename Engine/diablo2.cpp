@@ -96,6 +96,7 @@ D2CmdArgStrc OpenD2CommandArguments[] = {
 	{"AUDIO", "AUDIOCHANNELS", "audiochannels", CMD_DWORD, co(dwAudioChannels), 2},
 	{"DEBUG", "MAPVIEWER", "mapviewer", CMD_BOOLEAN, co(bMapViewer), 0x00},
 	{"DEBUG", "EDITOR", "editor", CMD_BOOLEAN, co(bEditorEnabled), 0x01},
+	{"DEBUG", "QUICKCHAR", "quickchar", CMD_STRING, co(szQuickChar), MAX_D2PATH},
 	{"", "", "", 0, 0x0000, 0x00},
 };
 #undef co

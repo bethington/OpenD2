@@ -172,9 +172,14 @@ namespace D2Widgets
 		{
 			if (bWasDown)
 			{
+				// OnClicked may destroy this widget (menu transitions do
+				// `delete cl.pActiveMenu` synchronously from within their own
+				// button's click handler), so capture what we still need
+				// from `this` before dispatching rather than after.
+				sfx_handle localClickedSound = clickedSound;
 				OnClicked.Dispatch();
 
-				engine->S_PlaySound(clickedSound, 0);
+				engine->S_PlaySound(localClickedSound, 0);
 				return true;
 			}
 		}

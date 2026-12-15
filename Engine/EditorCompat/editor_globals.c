@@ -9,6 +9,7 @@
 
 #include "structs.h"
 #include "animdata.h"
+#include "dt1misc.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,6 +45,22 @@ GLB_MPQ_S glb_mpq_struct[MAX_MPQ_FILE];
 
 // Base path for filesystem bridge
 char editor_bridge_basepath[512] = "";
+
+/*
+ *	Pluggable file loader. The editor's own IO (misc_load_mpq_file /
+ *	raw fopen) can only read LOOSE files on disk plus its legacy MPQ
+ *	reader's archives (glb_mpq_struct, which OpenD2 never opens). Against
+ *	a real install every asset lives inside MPQs the ENGINE already has
+ *	open, so the game registers a loader here that routes through the
+ *	engine's FS (FS_Open/FS_Read: homepath/basepath/modpath + MPQs).
+ *	Returns 0 on success and hands the caller a malloc'd buffer.
+ */
+int (*editor_bridge_file_loader)(const char *path, char **buffer, long *buf_len) = NULL;
+
+void editor_bridge_set_file_loader(int (*loader)(const char *path, char **buffer, long *buf_len))
+{
+	editor_bridge_file_loader = loader;
+}
 
 // ============================================================================
 // Initialization
@@ -86,6 +103,17 @@ int editor_bridge_get_anim_info(const char *basePath, const char *cofName, long 
 	{
 		animdata_load_attempted = 1;
 		animdata_load();
+
+		// Against a real install AnimData.d2 only exists inside MPQs, which
+		// the loose-file path above can't see — route through the engine's
+		// FS (same loader the DT1/DS1 bridge uses) as a fallback.
+		if (glb_ds1edit.anim_data.buffer == NULL && editor_bridge_file_loader != NULL)
+		{
+			char *buf = NULL;
+			long len = 0;
+			if (editor_bridge_file_loader("data\\global\\AnimData.d2", &buf, &len) == 0)
+				animdata_load_from_buffer(buf, len);
+		}
 	}
 
 	return animdata_get_cof_info((char *)cofName, fpd, speed);
@@ -141,6 +169,53 @@ void editor_bridge_init(const char *basePath)
 	al_set_new_bitmap_flags(ALLEGRO_MEMORY_BITMAP);
 }
 
+/*
+ *	dt1_add(), but loading the file bytes through the engine loader
+ *	(editor_bridge_file_loader) instead of the editor's own IO. Slot
+ *	management and parsing reuse dt1misc.c's exported helpers
+ *	(dt1_already_loaded / dt1_struct_update) so behavior matches
+ *	dt1_add exactly. Falls back to plain dt1_add (loose files on
+ *	disk) when no loader is set or the loader can't find the file.
+ */
+int editor_bridge_dt1_add(char *dt1name)
+{
+	int i, idx;
+	char *buf = NULL;
+	long len = 0;
+
+	if (editor_bridge_file_loader == NULL)
+		return dt1_add(dt1name);
+
+	if (dt1_already_loaded(dt1name, &idx) == TRUE)
+	{
+		glb_dt1[idx].ds1_usage++;
+		return idx;
+	}
+
+	for (i = 0; i < DT1_MAX; i++)
+	{
+		if (glb_dt1[i].ds1_usage != 0)
+			continue;
+
+		if (editor_bridge_file_loader(dt1name, &buf, &len) != 0)
+			return dt1_add(dt1name);
+
+		glb_dt1[i].buffer = buf;
+		glb_dt1[i].buff_len = len;
+		strcpy(glb_dt1[i].name, dt1name);
+		glb_dt1[i].ds1_usage = 1;
+		dt1_struct_update(i);
+
+		free(glb_dt1[i].buffer);
+		glb_dt1[i].buffer = NULL;
+		glb_dt1[i].buff_len = 0;
+		return i;
+	}
+
+	fprintf(stderr, "editor_bridge_dt1_add: too many dt1 already loaded (%i)\n", DT1_MAX);
+	return -1;
+}
+
 void editor_bridge_shutdown(void)
 {
 	if (glb_ds1)
@@ -162,42 +237,61 @@ void editor_bridge_shutdown(void)
 int editor_bridge_load_ds1(const char *ds1RelativePath)
 {
 	int ds1_idx = 0;
-	unsigned char *buf;
+	unsigned char *buf = NULL;
 	unsigned long *readHead;
 	unsigned long version, width, height, act, tagType;
 	unsigned long fileCount;
 	unsigned int fi;
 	int numDT1sLoaded = 0;
-	long fileSize;
-	FILE *f;
+	long fileSize = 0;
 	char ds1FullPath[512];
 
-	snprintf(ds1FullPath, sizeof(ds1FullPath), "%sdata\\global\\tiles\\%s",
-		editor_bridge_basepath, ds1RelativePath);
-
+	// Prefer the engine loader (resolves search paths + MPQs itself, so the
+	// path must be RELATIVE); fall back to a raw basepath-prefixed fopen for
+	// loose files when no loader is registered.
+	if (editor_bridge_file_loader != NULL)
 	{
-		char *p;
-		for (p = ds1FullPath; *p; p++)
-			if (*p == '/') *p = '\\';
+		snprintf(ds1FullPath, sizeof(ds1FullPath), "data\\global\\tiles\\%s",
+			ds1RelativePath);
+		{
+			char *p;
+			for (p = ds1FullPath; *p; p++)
+				if (*p == '/') *p = '\\';
+		}
+		if (editor_bridge_file_loader(ds1FullPath, (char **)&buf, &fileSize) != 0)
+			return -1;
 	}
-
-	f = fopen(ds1FullPath, "rb");
-	if (f == NULL)
-		return -1;
-
-	fseek(f, 0, SEEK_END);
-	fileSize = ftell(f);
-	fseek(f, 0, SEEK_SET);
-
-	if (fileSize <= 0)
+	else
 	{
+		FILE *f;
+
+		snprintf(ds1FullPath, sizeof(ds1FullPath), "%sdata\\global\\tiles\\%s",
+			editor_bridge_basepath, ds1RelativePath);
+
+		{
+			char *p;
+			for (p = ds1FullPath; *p; p++)
+				if (*p == '/') *p = '\\';
+		}
+
+		f = fopen(ds1FullPath, "rb");
+		if (f == NULL)
+			return -1;
+
+		fseek(f, 0, SEEK_END);
+		fileSize = ftell(f);
+		fseek(f, 0, SEEK_SET);
+
+		if (fileSize <= 0)
+		{
+			fclose(f);
+			return -1;
+		}
+
+		buf = (unsigned char *)malloc(fileSize);
+		fread(buf, 1, fileSize, f);
 		fclose(f);
-		return -1;
 	}
-
-	buf = (unsigned char *)malloc(fileSize);
-	fread(buf, 1, fileSize, f);
-	fclose(f);
 
 	readHead = (unsigned long *)buf;
 	version = *readHead++;
@@ -233,7 +327,9 @@ int editor_bridge_load_ds1(const char *ds1RelativePath)
 			char *fname = (char *)readHead;
 			size_t n = strlen(fname) + 1;
 			size_t flen;
+			size_t off;
 			const char *ext;
+			char *addName;
 
 			readHead = (unsigned long *)(((char *)readHead) + n);
 
@@ -243,8 +339,23 @@ int editor_bridge_load_ds1(const char *ds1RelativePath)
 			ext = fname + flen - 4;
 			if (_stricmp(ext, ".dt1") != 0) continue;
 
+			// Embedded names carry historical junk prefixes from the map
+			// authors' machines ("\d2\data\global\..." or an absolute
+			// path); normalize to start at "data\" so both the engine
+			// loader and the loose-file fallback can resolve them.
+			addName = fname;
+			for (off = 0; off + 5 <= flen; off++)
 			{
-				int dt1_idx = dt1_add(fname);
+				if (_strnicmp(fname + off, "data\\", 5) == 0 ||
+					_strnicmp(fname + off, "data/", 5) == 0)
+				{
+					addName = fname + off;
+					break;
+				}
+			}
+
+			{
+				int dt1_idx = editor_bridge_dt1_add(addName);
 				if (dt1_idx >= 0)
 				{
 					if (fi < DT1_IN_DS1_MAX)

@@ -16,8 +16,11 @@ namespace D2Panels
 	 */
 	CharCreate_Static::CharCreate_Static() : D2Panel()
 	{
-		pCancelButton = new D2Widgets::Button(35, 535, SMALL_BUTTON_FETCHAR_DC6, "medium", 0, 0, 1, 1, 0, 0);
-		pOKButton = new D2Widgets::Button(630, 535, SMALL_BUTTON_FETCHAR_DC6, "medium", 0, 0, 1, 1, 0, 0);
+		// Overlay UI buttons, native size (not part of the scaled background
+		// scene) -- repositioned for the 1280x720 canvas instead of the old
+		// native 800x600 layout.
+		pCancelButton = new D2Widgets::Button(50, 650, SMALL_BUTTON_FETCHAR_DC6, "medium", 0, 0, 1, 1, 0, 0);
+		pOKButton = new D2Widgets::Button(1100, 650, SMALL_BUTTON_FETCHAR_DC6, "medium", 0, 0, 1, 1, 0, 0);
 
 		AddWidget(pCancelButton);
 		AddWidget(pOKButton);
@@ -64,8 +67,11 @@ namespace D2Panels
 
 	CharCreate_Dynamic::CharCreate_Dynamic() : D2Panel()
 	{
-		x = 320;
-		y = 490;
+		// Overlay UI panel, native size -- repositioned for the 1280x720
+		// canvas, between the (now much larger) hero portraits and the
+		// EXIT/OK buttons below.
+		x = 512;
+		y = 560;
 
 		pNameEntry = new D2Widgets::TextEntry(0, 0, true, true, true, false);
 		pExpansionCheckbox = new D2Widgets::Checkbox(0, 35, true);

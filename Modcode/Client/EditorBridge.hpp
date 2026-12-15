@@ -17,7 +17,9 @@ extern "C" {
 
 	void editor_bridge_init(const char *basePath);
 	void editor_bridge_shutdown(void);
+	void editor_bridge_set_file_loader(int (*loader)(const char *path, char **buffer, long *buf_len));
 	int editor_bridge_load_ds1(const char *ds1RelativePath);
+	int editor_bridge_dt1_add(char *dt1name);
 	int dt1_add(char *dt1name);
 }
 

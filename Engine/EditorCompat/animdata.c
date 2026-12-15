@@ -23,34 +23,15 @@ UBYTE animdata_hash_value(char * name)
 
 
 // ==========================================================================
-void animdata_load(void)
+// Build the per-hash block pointers from an already-loaded AnimData.d2
+// buffer (glb_ds1edit.anim_data.buffer/buffer_size must be set).
+static void animdata_parse_blocks(void)
 {
-   char               * name = "Data\\Global\\AnimData.d2", animdata_name[10];
-   int                entry, done = FALSE, curr_block = 0;
+   char               animdata_name[10];
+   int                done = FALSE, curr_block = 0;
    long               * lptr, nb_rec;
    ANIM_DATA_RECORD_S * rec_ptr = NULL;
    UBYTE              hash;
-
-
-   // free the file if already in mem
-   if (glb_ds1edit.anim_data.buffer != NULL)
-      free(glb_ds1edit.anim_data.buffer);
-
-   // load it
-   memset( & glb_ds1edit.anim_data, 0, sizeof(glb_ds1edit.anim_data));
-   entry = misc_load_mpq_file(
-      name,
-      (char **) & glb_ds1edit.anim_data.buffer,
-      & glb_ds1edit.anim_data.buffer_size,
-      FALSE
-   );
-   if ((entry == -1) || (glb_ds1edit.anim_data.buffer_size <= 4))
-   {
-      printf("error : couldn't load <%s>\n", name);
-      return;
-   }
-   else
-      printf("ok, <%s> found\n", name);
 
    // read all blocks and update pointers
    lptr = ((long *) glb_ds1edit.anim_data.buffer);
@@ -91,6 +72,57 @@ void animdata_load(void)
       }
    }
    printf("\n");
+}
+
+
+// ==========================================================================
+void animdata_load(void)
+{
+   char * name = "Data\\Global\\AnimData.d2";
+   int    entry;
+
+
+   // free the file if already in mem
+   if (glb_ds1edit.anim_data.buffer != NULL)
+      free(glb_ds1edit.anim_data.buffer);
+
+   // load it
+   memset( & glb_ds1edit.anim_data, 0, sizeof(glb_ds1edit.anim_data));
+   entry = misc_load_mpq_file(
+      name,
+      (char **) & glb_ds1edit.anim_data.buffer,
+      & glb_ds1edit.anim_data.buffer_size,
+      FALSE
+   );
+   if ((entry == -1) || (glb_ds1edit.anim_data.buffer_size <= 4))
+   {
+      printf("error : couldn't load <%s>\n", name);
+      return;
+   }
+   else
+      printf("ok, <%s> found\n", name);
+
+   animdata_parse_blocks();
+}
+
+
+// ==========================================================================
+// Same as animdata_load, but takes an already-loaded copy of AnimData.d2.
+// Takes ownership of the malloc'd buffer. Used by the OpenD2 bridge when
+// the file lives inside an MPQ the engine has open (no loose file on disk).
+void animdata_load_from_buffer(char * buffer, long size)
+{
+   if (buffer == NULL || size <= 4)
+      return;
+
+   if (glb_ds1edit.anim_data.buffer != NULL)
+      free(glb_ds1edit.anim_data.buffer);
+
+   memset( & glb_ds1edit.anim_data, 0, sizeof(glb_ds1edit.anim_data));
+   glb_ds1edit.anim_data.buffer      = (UBYTE *) buffer;
+   glb_ds1edit.anim_data.buffer_size = size;
+
+   animdata_parse_blocks();
 }
 
 

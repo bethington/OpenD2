@@ -319,10 +319,15 @@ int D2ServerCollision::FindPath(int sx, int sy, int tx, int ty,
 	int *fScore = (int *)malloc(sizeof(int) * total);
 	int *cameFrom = (int *)malloc(sizeof(int) * total);
 	BYTE *closed = (BYTE *)malloc((size_t)total);
-	BYTE *inOpen = (BYTE *)malloc((size_t)total);
-	if (!gScore || !fScore || !cameFrom || !closed || !inOpen)
+	// Binary min-heap over fScore (array-based, no STL) plus a position index
+	// so the open set supports O(log n) push/pop/decrease-key instead of an
+	// O(n) linear scan per iteration.
+	int *heap = (int *)malloc(sizeof(int) * total);
+	int *heapPos = (int *)malloc(sizeof(int) * total);
+	if (!gScore || !fScore || !cameFrom || !closed || !heap || !heapPos)
 	{
-		free(gScore); free(fScore); free(cameFrom); free(closed); free(inOpen);
+		free(gScore); free(fScore); free(cameFrom); free(closed);
+		free(heap); free(heapPos);
 		return 0;
 	}
 	for (int i = 0; i < total; i++)
@@ -331,8 +336,59 @@ int D2ServerCollision::FindPath(int sx, int sy, int tx, int ty,
 		fScore[i] = INF;
 		cameFrom[i] = -1;
 		closed[i] = 0;
-		inOpen[i] = 0;
+		heapPos[i] = -1;
 	}
+	int heapSize = 0;
+
+	auto heapSwap = [&](int i, int j) {
+		int tmp = heap[i]; heap[i] = heap[j]; heap[j] = tmp;
+		heapPos[heap[i]] = i;
+		heapPos[heap[j]] = j;
+	};
+	auto siftUp = [&](int i) {
+		while (i > 0)
+		{
+			int parent = (i - 1) / 2;
+			if (fScore[heap[i]] < fScore[heap[parent]])
+			{
+				heapSwap(i, parent);
+				i = parent;
+			}
+			else break;
+		}
+	};
+	auto siftDown = [&](int i) {
+		for (;;)
+		{
+			int left = 2 * i + 1, right = 2 * i + 2, smallest = i;
+			if (left < heapSize && fScore[heap[left]] < fScore[heap[smallest]])
+				smallest = left;
+			if (right < heapSize && fScore[heap[right]] < fScore[heap[smallest]])
+				smallest = right;
+			if (smallest == i)
+				break;
+			heapSwap(i, smallest);
+			i = smallest;
+		}
+	};
+	auto heapPush = [&](int idx) {
+		heap[heapSize] = idx;
+		heapPos[idx] = heapSize;
+		heapSize++;
+		siftUp(heapSize - 1);
+	};
+	auto heapPopMin = [&]() -> int {
+		int top = heap[0];
+		heapPos[top] = -1;
+		heapSize--;
+		if (heapSize > 0)
+		{
+			heap[0] = heap[heapSize];
+			heapPos[heap[0]] = 0;
+			siftDown(0);
+		}
+		return top;
+	};
 
 	const int startIdx = Index(sx, sy);
 	const int goalIdx = Index(gx, gy);
@@ -348,7 +404,7 @@ int D2ServerCollision::FindPath(int sx, int sy, int tx, int ty,
 
 	gScore[startIdx] = 0;
 	fScore[startIdx] = heuristic(sx, sy);
-	inOpen[startIdx] = 1;
+	heapPush(startIdx);
 
 	static const int DX[8] = {1, -1, 0, 0, 1, 1, -1, -1};
 	static const int DY[8] = {0, 0, 1, -1, 1, -1, 1, -1};
@@ -357,20 +413,10 @@ int D2ServerCollision::FindPath(int sx, int sy, int tx, int ty,
 
 	while (true)
 	{
-		// Pick the open node with the lowest fScore (linear scan — grids are
-		// small; a heap is a later optimization).
-		int currentIdx = -1;
-		int bestF = INF;
-		for (int i = 0; i < total; i++)
-		{
-			if (inOpen[i] && fScore[i] < bestF)
-			{
-				bestF = fScore[i];
-				currentIdx = i;
-			}
-		}
-		if (currentIdx < 0)
+		if (heapSize == 0)
 			break; // open set empty -> no path
+
+		int currentIdx = heapPopMin();
 
 		if (currentIdx == goalIdx)
 		{
@@ -421,7 +467,6 @@ int D2ServerCollision::FindPath(int sx, int sy, int tx, int ty,
 			break;
 		}
 
-		inOpen[currentIdx] = 0;
 		closed[currentIdx] = 1;
 		int cx = currentIdx % m_width;
 		int cy = currentIdx / m_width;
@@ -454,7 +499,10 @@ int D2ServerCollision::FindPath(int sx, int sy, int tx, int ty,
 				cameFrom[nIdx] = currentIdx;
 				gScore[nIdx] = tentative;
 				fScore[nIdx] = tentative + heuristic(nx, ny);
-				inOpen[nIdx] = 1;
+				if (heapPos[nIdx] != -1)
+					siftUp(heapPos[nIdx]);
+				else
+					heapPush(nIdx);
 			}
 		}
 	}
@@ -463,6 +511,7 @@ int D2ServerCollision::FindPath(int sx, int sy, int tx, int ty,
 	free(fScore);
 	free(cameFrom);
 	free(closed);
-	free(inOpen);
+	free(heap);
+	free(heapPos);
 	return result;
 }

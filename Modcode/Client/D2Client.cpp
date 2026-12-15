@@ -7,6 +7,7 @@
 #include "UI/Menus/Debug.hpp"
 #include "UI/Menus/TCPIP.hpp"
 #include "UI/Menus/Ingame.hpp"
+#include "UI/Menus/Loading.hpp"
 #include "Game/D2Game.hpp"
 #include "Game/D2World.hpp"
 #include "Game/D2Input.hpp"
@@ -70,6 +71,56 @@ static void D2Client_InitializeClient(D2GameConfigStrc *pConfig, OpenD2ConfigStr
 		cl.pActiveMenu = nullptr;
 		cl.pLoadingMenu = nullptr;
 		return;
+	}
+
+	// Dev shortcut: +quickchar=<name> skips trademark/main menu/char select
+	// and drops straight into the game with that save, for fast iteration
+	// when testing gameplay (see feedback from 2026-07-06).
+	if (pOpenConfig->szQuickChar[0] != '\0')
+	{
+		int nNumFiles = 0;
+		char **szFileList = engine->FS_ListFilesInDirectory("Save", "*.d2s", &nNumFiles);
+		bool bFound = false;
+
+		for (int i = 0; i < nNumFiles && !bFound; i++)
+		{
+			// szFileList[i] looks like "Save/<name>.d2s" -- isolate <name>.
+			const char *szSlash = strrchr(szFileList[i], '/');
+			const char *szBase = szSlash ? szSlash + 1 : szFileList[i];
+			size_t dwBaseLen = strlen(szBase);
+			if (dwBaseLen < 4 || _stricmp(szBase + dwBaseLen - 4, ".d2s") != 0)
+				continue;
+
+			size_t dwNameLen = dwBaseLen - 4; // without ".d2s"
+			if (dwNameLen == strlen(pOpenConfig->szQuickChar) &&
+				_strnicmp(szBase, pOpenConfig->szQuickChar, dwNameLen) == 0)
+			{
+				fs_handle f;
+				engine->FS_Open(szFileList[i], &f, FS_READ, true);
+				if (f != INVALID_HANDLE)
+				{
+					engine->FS_Read(f, &cl.currentSave.header, sizeof(D2SaveHeader), 1);
+					engine->FS_CloseFile(f);
+					D2Lib::strncpyz(cl.szCurrentSave, szFileList[i], MAX_D2PATH_ABSOLUTE);
+					D2Client_ParseFullSave(szFileList[i]);
+					bFound = true;
+				}
+			}
+		}
+
+		engine->FS_FreeFileList(szFileList, nNumFiles);
+
+		if (bFound)
+		{
+			D2LOG(D2LogCat::General, "QuickChar: loading '%s' directly, skipping menus", pOpenConfig->szQuickChar);
+			cl.gamestate = GS_LOADING;
+			cl.nLoadState = 0;
+			cl.pActiveMenu = nullptr;
+			cl.pLoadingMenu = new D2Menus::Loading();
+			return;
+		}
+
+		D2LOG(D2LogCat::General, "QuickChar: no save named '%s' found in Save/, falling back to normal boot", pOpenConfig->szQuickChar);
 	}
 
 	// Set first menu to be trademark menu
@@ -735,6 +786,13 @@ static void D2Client_RunClientFrame()
 		// Tick on the current menu.
 		cl.pActiveMenu->Tick(deltaMs);
 
+		// Clear before drawing: not every menu's background covers the full
+		// 1280x720 canvas (e.g. CharCreate's is a native 800x600 scene), and
+		// without a clear the uncovered edges show the PREVIOUS frame's
+		// pixels rather than black -- visible as the last menu's content
+		// bleeding through around/behind the new one.
+		engine->renderer->Clear();
+
 		// Draw the active menu.
 		if (cl.pActiveMenu != nullptr)
 		{ // it can become null between now and then
@@ -743,6 +801,7 @@ static void D2Client_RunClientFrame()
 	}
 	else if (cl.pLoadingMenu != nullptr && cl.nLoadState != 0)
 	{
+		engine->renderer->Clear();
 		cl.pLoadingMenu->Draw();
 	}
 	// MapSelector UI takes over rendering when active

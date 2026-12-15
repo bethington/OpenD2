@@ -71,6 +71,12 @@ the guesses with verified ports.
    `emulate_function` limit. A ghidra-mcp debugger feature (built 2026-07-03). The
    same harness reads/writes live game state to set up scenarios and understand
    behavior. See the `reference-debugger-sim-runs` memory.
+
+   Two implementations of this mode now exist, for two different consumers:
+   ghidra-mcp's dbgeng-based `call_function`, used to prove individual OpenD2 ports
+   via fun-doc's conformance workbench (§14); and a Frida-based in-process oracle,
+   used for bulk D2MOO-vs-PD2 ordinal matching (§17). dbgeng's WOW64 fragility at
+   volume made Frida the practical choice for the latter — see §17's status note.
 4. **Golden vectors** — freeze captured `(input, output)` tuples from any mode
    above into repo-checked fixtures. Unit tests replay them, so the suite runs
    **with no Ghidra attached**. Ghidra mints/expands vectors; it is not a
@@ -366,9 +372,15 @@ reimplementation of the D2 DLLs that already provides the drop-in vehicle:
 
 **What D2MOO lacks — and what our factory supplies:** automated conformance against
 a *specific target binary*. D2MOO's logic is 1.10f-derived; for 1.13c/PD2-S12 some
-functions differ, and PD2's own changes aren't there. Our in-process
-`call_function` oracle mints ground-truth vectors from the REAL PD2-S12 binary and
-proves each D2MOO function matches — the piece D2MOO doesn't have.
+functions differ, and PD2's own changes aren't there. Our in-process oracle mints
+ground-truth vectors from the REAL PD2-S12 binary and proves each D2MOO function
+matches — the piece D2MOO doesn't have.
+
+**Correction (2026-07-05):** in practice this vector-minting oracle is
+**Frida**-based (`D2MOO/conformance/behavioral/`), not ghidra-mcp's `call_function`
+— see §17's status note for why the pivot happened and what's proven so far via
+this route. `call_function` remains ghidra-mcp's own mechanism, used for the
+separate OpenD2-port-proving pipeline (§14), not for D2MOO ordinal matching.
 
 **The unified loop** (per D2Common ordinal): mint PD2-S12 vectors via
 `call_function` → run D2MOO's implementation against them → match → flip the
@@ -405,8 +417,42 @@ ordinal — and because it uses D2MOO's *own* symbol names, that `.def` actually
 **The two oracles.**
 - *D2MOO side* — link D2MOO's compiled `D2Common.dll` (via `D2CommonTests`/doctest);
   call any exported symbol *by name* with chosen inputs.
-- *PD2-S12 side* — the in-process `call_function` oracle (Mode 3); call any ordinal's
-  address in the live binary with chosen inputs.
+- *PD2-S12 side* — **Frida in-process** (`frida.attach("Game.exe")`, resolve the
+  module base at runtime, call via `NativeFunction`/a register-ABI trampoline), not
+  ghidra-mcp's `call_function`. See the status note immediately below for why this
+  pivot happened and what's proven so far.
+
+**Status (2026-07-05) — resolved: Frida is the working PD2-side oracle, not
+ghidra-mcp's dbgeng.** ghidra-mcp's `call_function` (Mode 3) is a real, working
+primitive — it proved `CalcDamageBonusByLevel` end-to-end (§14) — but driving it
+*at the volume Tier 2 needs* (hundreds of candidate calls across an ordinal-matching
+sweep) ran straight into dbgeng's WOW64 fragility: the anti-debug INT3 flood,
+comtypes COM crashes on the engine thread, and an inability to hijack a parked
+(non-current) thread. Rather than harden dbgeng further for this specific use case,
+the D2MOO side of the house pivoted to **Frida**
+(`D2MOO/conformance/behavioral/`): `frida.attach("Game.exe")` runs from inside the
+process's own address space via Frida's injected script thread, so there is no
+external debugger for PD2's anti-debug checks to detect and no dbgeng COM object to
+crash. A raw-machine-code trampoline stub handles Blizzard's non-standard register
+ABIs (args in EAX/ESI/EDI rather than stack or ECX/EDX); a first-call safety gate
+verifies each candidate address against the reference before bulk capture (a wrong
+address AVs harmlessly under Frida; a *near*-right one runs real code mid-function
+and can crash the game).
+
+Proven so far via this route (bit-exact PD2-S12 == D2MOO): the 5-function coord
+family (`DUNGEON_GameTileToClientCoords` and siblings, 60 calls,
+`D2MOO/conformance/behavioral/compare_fp.py`) and the whole `SEED_*` RNG family
+across all 3 register ABIs (135 calls, `pd2_rng_family.json`). Data-table functions
+(`DATATBLS_*`) and state-dependent combat/drop functions are the documented
+frontier — the D2MOO side needs matching loaded tables / an in-game session
+respectively (see `D2MOO/conformance/behavioral/README.md`, "Frontier").
+
+`ghidra-mcp`'s `call_function` is **not deprecated** — it remains the oracle for a
+different consumer: fun-doc's document→port→prove pipeline (§14), proving OpenD2's
+*own* ports (not D2MOO's) against PD2-S12 one function at a time. That path is
+still being hardened as of 2026-07-05 (a WOW64 exception-filter bug — stale
+breakpoint-address bookkeeping after a oneshot breakpoint fires — was found and
+fixed, but not yet confirmed against a live WOW64 target).
 
 ### Tier 0 — Structural fingerprint index (static, no execution)
 
@@ -433,7 +479,9 @@ Tier 2 affordable.
 For candidates that are **leaf/scalar** (scalar in → scalar out: RNG, coord, to-hit,
 damage/defense/block, table math — identified by a signature with no pointer args):
 generate *N* diverse input vectors, call `F_moo` (test harness) and the candidate PD2
-ordinal (`call_function`), and require **bit-exact** across all *N*. Bit-exact ⇒
+ordinal (via the Frida oracle — see the status note above; ghidra-mcp's
+`call_function` remains a working fallback), and require **bit-exact** across all
+*N*. Bit-exact ⇒
 **PROVEN**. This is the only tier that authorizes flipping a `.def` ordinal to live
 (`FunctionReplaceOriginalByPatch`). It also catches structural false-positives (two
 same-shape getters) for the scalar set.
@@ -443,16 +491,24 @@ in DIFFERENT hosts, because D2's DLLs cannot be loaded standalone. A minimal
 `LoadLibraryEx` of PD2's `D2Common.dll` (or even the base `Fog.dll`) fails with
 `err=1114 ERROR_DLL_INIT_ROUTINE_FAILED` — the `DllMain`s depend on the game's
 bootstrap. So:
-- **PD2 side** — must call via the in-process `call_function` oracle in the
-  *running* PD2 `Game.exe` (Mode 3). No game ⇒ no PD2 fingerprints.
+- **PD2 side** — must call into the *running* PD2 `Game.exe`. No game ⇒ no PD2
+  fingerprints. As of 2026-07-04 this runs via **Frida** (proven route, see the
+  status note above); ghidra-mcp's `call_function` (Mode 3) also works but is
+  WOW64-fragile at the volume this tier needs.
 - **D2MOO side** — call D2MOO's functions from a test harness that *statically
   links* the compiled `D2Common` (as `D2CommonTests` does) — this is game-free.
   (D2MOO's own DLL likely fails standalone too, for the same reason.)
 The driver therefore: (1) game-free — generate inputs + capture D2MOO fingerprints
 via the linked harness; (2) game-required — capture PD2 candidate fingerprints via
-the oracle; (3) match bit-exact. The `d2conform` / `D2CommonTests` harness already
-does the D2MOO-side call + compare for the coord family and RNG — the new work is
-input generation, candidate iteration, and joining the two fingerprint sets.
+the oracle; (3) match bit-exact. The `d2conform` / `D2CommonTests` harness does the
+D2MOO-side call + compare for the coord family and RNG; the Frida agents
+(`D2MOO/conformance/behavioral/`) do the PD2-side capture for those same two
+families today. Still open: input generation and candidate iteration at the scale
+of D2Common's ~1,200 exports, and joining the two fingerprint sets automatically —
+`tier2_driver.py` in OpenD2's `Tools/d2conform/` sketches this coordination but
+predates the Frida proof (it was written expecting the PD2 oracle to still be
+blocked) and isn't yet wired to D2MOO's real, now-populated
+`d2moo_fp.json`/`pd2_fp.json` outputs.
 
 ### Tier 3 — Adjudication for the tail
 
@@ -481,8 +537,9 @@ binary.
   also the highest gameplay value. Pointer-heavy functions get *structural*
   confidence only; behavioral proof there needs struct-graph construction (real
   future work, materially harder).
-- Tier-2 throughput is bounded by `call_function` (live thread hijack) speed — run it
-  only on Tier-1-narrowed candidates, batched, never all-pairs.
+- Tier-2 throughput is bounded by the live in-process oracle's call speed (Frida
+  injection, or `call_function`'s thread hijack) — run it only on Tier-1-narrowed
+  candidates, batched, never all-pairs.
 - Structural matching can false-positive on trivially-similar functions; Tier 2 kills
   those for scalars, and field-offset in the decompile disambiguates pointer getters.
 
@@ -490,9 +547,11 @@ binary.
 
 1. Load D2MOO's compiled `D2Common.dll` into Ghidra beside PD2-S12's; wire the fuzzy
    tools into a batch matcher → emit Tier-0/1 candidate lists + confidence.
-2. A Tier-2 driver joining `D2CommonTests`-callable symbols with `call_function`:
-   input-gen + bit-compare, seeded from the coord/RNG functions already PROVEN (use
-   them as ground-truth regression anchors for the matcher itself).
+2. A Tier-2 driver joining `D2CommonTests`-callable symbols with the Frida oracle:
+   input-gen + bit-compare, seeded from the coord/RNG functions already PROVEN via
+   Frida (use them as ground-truth regression anchors for the matcher itself). The
+   stub at `OpenD2/Tools/d2conform/tier2_driver.py` sketches this but isn't wired to
+   D2MOO's real `d2moo_fp.json`/`pd2_fp.json` outputs yet.
 3. Emit the linkable `.def` + the coverage report; feed the board.
 
 Tiers 0–1 are generic "BinDiff my build against the target binary" — reusable beyond

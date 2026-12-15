@@ -109,6 +109,10 @@ private:
     // Smooth unit position interpolation (sub-tile precision)
     float m_playerDrawX; // interpolated tile X (float)
     float m_playerDrawY; // interpolated tile Y (float)
+    double m_playerMoveTime;  // al_get_time() of the previous movement frame
+    int m_playerLastMoveMode; // last WL/RN/TW mode seen; the walk animation is
+                              // held until the draw position catches up after
+                              // the server flips back to town-neutral
 
     // Debug overlay
     IRenderObject *m_debugText;
@@ -141,7 +145,9 @@ private:
     };
     std::vector<UnitRenderInfo> m_unitRenders;
 
-    void EnsureUnitRender(D2UnitStrc *pUnit);
+    // nModeOverride >= 0 replaces pUnit->dwMode for the render token — used to
+    // hold the walk animation while the drawn position catches up to a stop.
+    void EnsureUnitRender(D2UnitStrc *pUnit, int nModeOverride = -1);
     void CleanupUnitRenders();
     void DrawUnits();
 

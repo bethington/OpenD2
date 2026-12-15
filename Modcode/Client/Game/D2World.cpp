@@ -20,6 +20,8 @@ D2ClientWorld::D2ClientWorld()
       m_cameraY(0.0f),
       m_playerDrawX(-1.0f),
       m_playerDrawY(-1.0f),
+      m_playerMoveTime(0.0),
+      m_playerLastMoveMode(-1),
       m_debugText(nullptr),
       m_tokenDebugFrames(0),
       m_hoveredUnitId(0),
@@ -358,7 +360,7 @@ void D2ClientWorld::LoadLevel(int nLevelId)
 
             char dt1Path[MAX_D2PATH];
             snprintf(dt1Path, MAX_D2PATH, "data\\global\\tiles\\%s", ltype->szFile[i]);
-            dt1_add(dt1Path);
+            editor_bridge_dt1_add(dt1Path);
         }
     }
 
@@ -386,10 +388,12 @@ void D2ClientWorld::LoadLevel(int nLevelId)
  *	Ensure a render object exists for the given unit.
  *	Creates a token + render object on first call, updates mode on subsequent calls.
  */
-void D2ClientWorld::EnsureUnitRender(D2UnitStrc *pUnit)
+void D2ClientWorld::EnsureUnitRender(D2UnitStrc *pUnit, int nModeOverride)
 {
     if (pUnit == nullptr)
         return;
+
+    int nMode = (nModeOverride >= 0) ? nModeOverride : (int)pUnit->dwMode;
 
     // Check if we already have a render for this unit
     for (auto &info : m_unitRenders)
@@ -397,10 +401,10 @@ void D2ClientWorld::EnsureUnitRender(D2UnitStrc *pUnit)
         if (info.dwUnitId == pUnit->dwUnitId && info.nUnitType == pUnit->nUnitType)
         {
             // Update mode if it changed
-            if (info.nLastMode != (int)pUnit->dwMode && info.renderObj != nullptr)
+            if (info.nLastMode != nMode && info.renderObj != nullptr)
             {
-                info.renderObj->SetTokenMode(pUnit->dwMode);
-                info.nLastMode = (int)pUnit->dwMode;
+                info.renderObj->SetTokenMode(nMode);
+                info.nLastMode = nMode;
             }
             return;
         }
@@ -410,7 +414,7 @@ void D2ClientWorld::EnsureUnitRender(D2UnitStrc *pUnit)
     UnitRenderInfo info = {};
     info.dwUnitId = pUnit->dwUnitId;
     info.nUnitType = pUnit->nUnitType;
-    info.nLastMode = (int)pUnit->dwMode;
+    info.nLastMode = nMode;
     info.token = nullptr;
     info.renderObj = nullptr;
 
@@ -443,7 +447,7 @@ void D2ClientWorld::EnsureUnitRender(D2UnitStrc *pUnit)
         D2LOG(D2LogCat::Token, "EnsureUnitRender: renderObj=%p, attaching token", (void*)info.renderObj);
         info.renderObj->AttachTokenResource(info.token);
         info.renderObj->SetTokenHitClass(WC_HTH);
-        info.renderObj->SetTokenMode(pUnit->dwMode);
+        info.renderObj->SetTokenMode(nMode);
 
         // Default armor appearance
         for (int i = 0; i < COMP_MAX; i++)
@@ -598,16 +602,55 @@ void D2ClientWorld::DrawUnits()
         m_playerDrawY = targetY;
     }
 
-    // Smooth interpolation toward actual position (lerp)
+    // Constant-velocity motion toward the server's streamed tile, matching
+    // retail: PATH_ComputeDirectionAndVelocity builds a fixed-magnitude
+    // velocity vector that is integrated linearly every tick — there is no
+    // easing, so arrival is exact and the walk never "slides" to a stop.
+    // Ground speed mirrors the server (charstats.txt): walk 6 / run 9
+    // subtiles per second.
+    double now = al_get_time();
+    float dt = (m_playerMoveTime > 0.0) ? (float)(now - m_playerMoveTime) : 0.0f;
+    m_playerMoveTime = now;
+    if (dt > 0.25f)
+        dt = 0.25f; // resync after a stall instead of teleporting
+
+    bool bMoveMode = (pPlayer->dwMode == PLRMODE_WL || pPlayer->dwMode == PLRMODE_RN ||
+                      pPlayer->dwMode == PLRMODE_TW);
+    if (bMoveMode)
+        m_playerLastMoveMode = (int)pPlayer->dwMode;
+
     float prevDrawX = m_playerDrawX;
     float prevDrawY = m_playerDrawY;
-    float lerpSpeed = 0.15f;
-    m_playerDrawX += (targetX - m_playerDrawX) * lerpSpeed;
-    m_playerDrawY += (targetY - m_playerDrawY) * lerpSpeed;
+    float dx = targetX - m_playerDrawX;
+    float dy = targetY - m_playerDrawY;
+    float dist = sqrtf(dx * dx + dy * dy);
+    if (dist > 0.0f)
+    {
+        float fVelocity = (m_playerLastMoveMode == PLRMODE_RN) ? 9.0f : 6.0f;
+        // The server streams one node ahead; if we've fallen further behind
+        // (dropped frame, rapid re-clicks) catch up faster rather than lag.
+        if (dist > 2.0f)
+            fVelocity *= 1.0f + (dist - 2.0f) * 0.5f;
+        float step = fVelocity * dt;
+        if (step >= dist)
+        {
+            m_playerDrawX = targetX;
+            m_playerDrawY = targetY;
+        }
+        else
+        {
+            m_playerDrawX += dx / dist * step;
+            m_playerDrawY += dy / dist * step;
+        }
+    }
 
-    // Snap when very close to avoid floating
-    if (fabsf(targetX - m_playerDrawX) < 0.05f) m_playerDrawX = targetX;
-    if (fabsf(targetY - m_playerDrawY) < 0.05f) m_playerDrawY = targetY;
+    // Hold the walk/run animation until the drawn position has actually
+    // arrived — the server flips to town-neutral the tick it lands on the
+    // final tile, but our draw position is still up to a node behind.
+    bool bStillMoving = (dist > 0.05f);
+    int nEffectiveMode = (int)pPlayer->dwMode;
+    if (!bMoveMode && bStillMoving && m_playerLastMoveMode >= 0)
+        nEffectiveMode = m_playerLastMoveMode;
 
     // Center camera on interpolated player position
     m_cameraX = (m_playerDrawX - m_playerDrawY) * (float)HALF_W - SCREEN_W / 2.0f;
@@ -620,7 +663,7 @@ void D2ClientWorld::DrawUnits()
     float drawY = sy + HALF_H;
 
     // Try token-based rendering
-    EnsureUnitRender(pPlayer);
+    EnsureUnitRender(pPlayer, nEffectiveMode);
     bool tokenDrawn = false;
     int tokenFrames = 0;
     static bool s_loggedOnce = false;
@@ -628,10 +671,23 @@ void D2ClientWorld::DrawUnits()
     {
         if (info.dwUnitId == pPlayer->dwUnitId && info.renderObj != nullptr)
         {
-            // Face the direction of movement (screen-space delta of the
-            // interpolated position); keep the last facing when idle
-            float ddx = m_playerDrawX - prevDrawX;
-            float ddy = m_playerDrawY - prevDrawY;
+            // Face the current path corner (wTargetX/Y — the server streams
+            // the node where direction next changes). This matches retail,
+            // where facing comes from the path direction toward the current
+            // waypoint (PATH_CalcDirectionAndAngle) the same tick the walk
+            // starts — constant along straight runs, no per-step wobble.
+            // When idle, keep the last facing.
+            float ddx, ddy;
+            if (bMoveMode || bStillMoving)
+            {
+                ddx = (float)pPlayer->wTargetX - m_playerDrawX;
+                ddy = (float)pPlayer->wTargetY - m_playerDrawY;
+            }
+            else
+            {
+                ddx = m_playerDrawX - prevDrawX;
+                ddy = m_playerDrawY - prevDrawY;
+            }
             float sdx = (ddx - ddy) * (float)HALF_W;
             float sdy = (ddx + ddy) * (float)HALF_H;
             if (sdx * sdx + sdy * sdy > 0.25f)
@@ -705,11 +761,30 @@ void D2ClientWorld::DrawUnits()
                 ri->fDrawTileY = (float)pMon->wY;
                 ri->bDrawInit = true;
             }
+            // Constant-velocity motion like the player (retail integrates a
+            // fixed velocity vector; no easing). Town NPCs walk ~4 subtiles
+            // per second (monstats.txt Velocity for town folk).
             float prevX = ri->fDrawTileX, prevY = ri->fDrawTileY;
-            ri->fDrawTileX += (tgtX - ri->fDrawTileX) * 0.12f;
-            ri->fDrawTileY += (tgtY - ri->fDrawTileY) * 0.12f;
-            if (fabsf(tgtX - ri->fDrawTileX) < 0.03f) ri->fDrawTileX = tgtX;
-            if (fabsf(tgtY - ri->fDrawTileY) < 0.03f) ri->fDrawTileY = tgtY;
+            float mdx = tgtX - ri->fDrawTileX;
+            float mdy = tgtY - ri->fDrawTileY;
+            float mdist = sqrtf(mdx * mdx + mdy * mdy);
+            if (mdist > 0.0f)
+            {
+                float fVel = 4.0f;
+                if (mdist > 2.0f)
+                    fVel *= 1.0f + (mdist - 2.0f) * 0.5f;
+                float mstep = fVel * dt;
+                if (mstep >= mdist)
+                {
+                    ri->fDrawTileX = tgtX;
+                    ri->fDrawTileY = tgtY;
+                }
+                else
+                {
+                    ri->fDrawTileX += mdx / mdist * mstep;
+                    ri->fDrawTileY += mdy / mdist * mstep;
+                }
+            }
             tileX = ri->fDrawTileX;
             tileY = ri->fDrawTileY;
 
